@@ -186,7 +186,7 @@ fn open_source() {
     unsafe {
         if IsWindow(Some(src)).as_bool() {
             if IsIconic(src).as_bool() {
-                let _ = ShowWindow(src, SW_RESTORE);
+                restore_window(src);
             }
             let _ = SetForegroundWindow(src);
         }

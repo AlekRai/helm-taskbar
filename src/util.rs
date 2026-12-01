@@ -282,6 +282,27 @@ pub(crate) unsafe fn monitor_device(m: HMONITOR) -> String {
     }
 }
 
+// ShowWindow is denied (UIPI) on windows of elevated processes such as Task Manager or an
+// admin Visual Studio; WM_SYSCOMMAND is one of the few messages allowed through, so the
+// window is asked to do it itself.
+pub(crate) unsafe fn restore_window(h: HWND) {
+    unsafe {
+        let _ = ShowWindow(h, SW_RESTORE);
+        if IsIconic(h).as_bool() {
+            let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
+        }
+    }
+}
+
+pub(crate) unsafe fn minimize_window(h: HWND) {
+    unsafe {
+        let _ = ShowWindow(h, SW_MINIMIZE);
+        if !IsIconic(h).as_bool() {
+            let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
+        }
+    }
+}
+
 // Minimized windows report an off-screen rect, so use their restore position.
 pub(crate) unsafe fn window_monitor(h: HWND) -> isize {
     unsafe {

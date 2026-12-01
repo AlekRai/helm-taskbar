@@ -17,10 +17,10 @@ pub(crate) unsafe fn activate(monitor: isize, entry: &Entry, foreground: HWND) {
         }
         let target = entry.hwnd;
         if IsIconic(target).as_bool() {
-            let _ = ShowWindow(target, SW_RESTORE);
+            restore_window(target);
             let _ = SetForegroundWindow(target);
         } else if target == foreground {
-            let _ = ShowWindow(target, SW_MINIMIZE);
+            minimize_window(target);
         } else {
             let _ = SetForegroundWindow(target);
         }
