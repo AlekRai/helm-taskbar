@@ -19,4 +19,7 @@ slint-build = "1.18.1"
 winresource = "0.1"
 
 [workspace]
-members = ["winkey_hook", "sdk/helm-plugin-protocol", "sdk/helm-plugin-sdk", "sdk/helm-web"]
+members = ["sdk/helm-plugin-protocol", "sdk/helm-plugin-sdk", "sdk/helm-web"]
+# Built and installed beside helm.exe by Helm itself (src/update.rs): Start menu hosts keep the loaded
+# DLL locked, so a workspace build could not replace it.
+exclude = ["winkey_hook", "plugins"]

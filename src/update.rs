@@ -114,6 +114,48 @@ fn init_submodules(repo: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
+// winkey_hook.dll is its own cargo project (outside the workspace): Start menu hosts keep the DLL beside
+// helm.exe loaded, so it is built in winkey_hook\target and installed by moving the loaded one aside.
+// Returns whether a new DLL was installed.
+fn ensure_hook(repo: &Path, exe: &Path, release: bool, build: bool) -> Result<bool, String> {
+    let dir = repo.join("winkey_hook");
+    if !dir.join("Cargo.toml").is_file() {
+        return Ok(false);
+    }
+    let built = dir.join("target").join(if release { "release" } else { "debug" }).join("winkey_hook.dll");
+    if build || !built.is_file() {
+        let mut args = vec!["build"];
+        if release {
+            args.push("--release");
+        }
+        run(&dir, &cargo(), &args).map_err(|e| format!("Building winkey_hook failed: {e}"))?;
+    }
+    let dest = exe.with_file_name("winkey_hook.dll");
+    let new = std::fs::read(&built).map_err(|e| format!("could not read {}: {e}", built.display()))?;
+    if std::fs::read(&dest).is_ok_and(|old| old == new) {
+        return Ok(false);
+    }
+    let folder = exe.parent().unwrap_or(Path::new("."));
+    // Copies moved aside earlier can go once no Start host has them loaded any more.
+    if let Ok(rd) = std::fs::read_dir(folder) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with("winkey_hook.") && name.ends_with(".old.dll") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    if dest.exists() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let aside = folder.join(format!("winkey_hook.{stamp}.old.dll"));
+        if std::fs::remove_file(&dest).is_err() {
+            std::fs::rename(&dest, &aside).map_err(|e| format!("could not move the loaded winkey_hook.dll: {e}"))?;
+        }
+    }
+    std::fs::write(&dest, new).map_err(|e| format!("could not install winkey_hook.dll: {e}"))?;
+    Ok(true)
+}
+
 // At startup: a checkout without its plugins (fresh clone, or just updated from a build that had the
 // services built in) gets them fetched and built in the background, then they start as usual.
 pub(crate) fn ensure_plugins() {
@@ -123,6 +165,9 @@ pub(crate) fn ensure_plugins() {
     std::thread::spawn(move || {
         if BUSY.swap(true, Ordering::SeqCst) {
             return;
+        }
+        if let Err(e) = ensure_hook(&repo, &exe, release, false) {
+            log(&format!("start: {e}"));
         }
         let mut changed = match init_submodules(&repo) {
             Ok(c) => c,
@@ -204,6 +249,10 @@ fn update() -> Result<(String, bool), String> {
     }
 
     status(format!("Building {}...", short(&head)));
+    if let Err(e) = ensure_hook(&repo, &exe, release, true) {
+        on_ui(|| crate::plugins::pause(false));
+        return Err(e);
+    }
     // A running exe cannot be overwritten, but it can be renamed out of the way.
     let old = exe.with_extension("old.exe");
     let _ = std::fs::remove_file(&old);

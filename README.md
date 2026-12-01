@@ -73,7 +73,7 @@ A build that runs from its checkout can update itself: Settings > General > Upda
 
 For an isolated host integration check with a legacy config, run `.\scripts\test-plugins.ps1 -ConfigPath "$env:APPDATA\Helm\config.toml"`. It uses a temporary copy and browser profiles without replacing the running taskbar. See [plugin testing](docs/plugins.md#host-integration-smoke-test) for coverage and limitations.
 
-If the build fails with "failed to remove winkey_hook.dll", `StartMenuExperienceHost.exe` still has the hook loaded. Stop that process (Windows restarts it) and build again. A plugin's exe is locked while it runs: disable or restart the plugin in Settings > Services before rebuilding it.
+`winkey_hook` (the DLL that blocks the native Start menu) is outside the workspace because Start menu hosts keep it loaded: Helm builds it in `winkey_hook\target` and installs it beside `helm.exe` by itself, at startup when it is missing and on every Update. A plugin's exe is locked while it runs: disable or restart the plugin in Settings > Services before rebuilding it.
 
 To work on a plugin without the taskbar, run it on its own (it reads `%APPDATA%\Helm\config.toml` and opens its instances):
 
