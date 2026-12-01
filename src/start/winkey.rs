@@ -256,7 +256,8 @@ pub(crate) unsafe fn force_foreground(hwnd: HWND) {
         let fg = GetForegroundWindow();
         if let Ok(s) = FindWindowW(w!("Windows.UI.Core.CoreWindow"), w!("Search"))
             && s == fg {
-                let _ = ShowWindow(s, SW_HIDE);
+                // Async: the Search host is often suspended, and a plain ShowWindow would wait on it forever.
+                let _ = ShowWindowAsync(s, SW_HIDE);
             }
         let fg = GetForegroundWindow();
         let theirs = GetWindowThreadProcessId(fg, None);
