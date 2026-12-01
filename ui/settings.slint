@@ -56,6 +56,9 @@ export component SettingsWindow inherits Window {
     callback monitor-start(int, bool);
     callback remove-pin(int, int);
     callback open-config();
+    in property <string> update-status;
+    in property <bool> update-busy;
+    callback update();
     in property <[SvcRow]> svc-rows;
     in property <[RdpRow]> rdp-rows;
     callback rdp-edit(int, string, string);
@@ -189,6 +192,15 @@ export component SettingsWindow inherits Window {
                         spacing: 6px;
                         Caption { text: "Config file: " + root.config-path; }
                         Button { text: "Open config file"; clicked => { root.open-config(); } }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 20px;
+                    VerticalLayout {
+                        spacing: 6px;
+                        Caption { text: root.update-status; }
+                        Button { text: root.update-busy ? "Updating..." : "Update"; clicked => { root.update(); } }
+                        Caption { text: "Pulls the latest commit from git, rebuilds and restarts the taskbar."; }
                     }
                 }
             }

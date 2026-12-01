@@ -24,6 +24,7 @@ mod start;
 mod tasks;
 mod theme;
 mod tray;
+mod update;
 mod ui {
     slint::include_modules!();
 }
@@ -75,6 +76,8 @@ fn main() {
         }
         return;
     }
+    let after = (args.get(1).map(String::as_str) == Some("--after")).then(|| args.get(2)?.parse().ok()).flatten();
+    update::finish(after);
     if !autostart::acquire_single_instance() {
         return;
     }

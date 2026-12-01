@@ -58,6 +58,8 @@ cargo build --release --workspace
 target\release\helm.exe
 ```
 
+A build that runs from its checkout can update itself: Settings > General > Update fetches the branch's upstream, fast-forwards, rebuilds with `cargo` and restarts. It needs `git` and `cargo` on the machine and stops if the checkout cannot be fast-forwarded.
+
 If the build fails with "failed to remove winkey_hook.dll", `StartMenuExperienceHost.exe` still has the hook loaded. Stop that process (Windows restarts it) and build again.
 
 To work on the web services without the taskbar:

@@ -114,6 +114,8 @@ pub(crate) fn open_settings() {
 
 fn wire(ui: &SettingsWindow) {
     ui.on_autostart_toggled(crate::autostart::set_enabled);
+    ui.set_update_status(crate::update::version_text().into());
+    ui.on_update(crate::update::start);
     ui.on_clock_toggled(|on| edit_theme(|t| t.clock_24h = on));
     ui.on_radius_edited(|v| edit_theme(|t| t.button_radius = v as f32));
     ui.on_anim_edited(|v| edit_theme(|t| t.animation_ms = v.max(0) as u32));
