@@ -1,0 +1,18 @@
+[submodule "plugins/gmail"]
+	path = plugins/gmail
+	url = https://github.com/AlekRai/helm-plugin-gmail.git
+[submodule "plugins/messenger"]
+	path = plugins/messenger
+	url = https://github.com/AlekRai/helm-plugin-messenger.git
+[submodule "plugins/outlook"]
+	path = plugins/outlook
+	url = https://github.com/AlekRai/helm-plugin-outlook.git
+[submodule "plugins/rdp"]
+	path = plugins/rdp
+	url = https://github.com/AlekRai/helm-plugin-rdp.git
+[submodule "plugins/teams"]
+	path = plugins/teams
+	url = https://github.com/AlekRai/helm-plugin-teams.git
+[submodule "plugins/web"]
+	path = plugins/web
+	url = https://github.com/AlekRai/helm-plugin-web.git

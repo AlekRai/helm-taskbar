@@ -25,6 +25,10 @@ pub(crate) fn svc_hovered(monitor: isize, kind: i32, on: bool) {
     hover_text(monitor, on, false, move || crate::services::group_tip(kind as usize));
 }
 
+pub(crate) fn chip_hovered(monitor: isize, index: i32, on: bool) {
+    hover_text(monitor, on, false, move || crate::services::chip_tip(index as usize));
+}
+
 pub(crate) fn svc_row_hovered(index: i32, on: bool) {
     let kind = TRACK.with(|t| t.fly_kind.get());
     hover_text(TRACK.with(|t| t.fly_mon.get()), on, true, move || crate::services::row_tip(kind as usize, index as usize));

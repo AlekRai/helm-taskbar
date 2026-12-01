@@ -1,7 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, CheckBox, LineEdit, SpinBox, SectionTitle, Caption, Segmented, Opt } from "settings_widgets.slint";
-import { SvcRow, SvcOptsUi, RdpRow } from "settings_types.slint";
+import { SvcRow, SvcOptsUi, PluginRow, FieldRow } from "settings_types.slint";
 
 // A number option: label + hint, with the spin box.
 component NumOpt inherits Opt {
@@ -53,29 +53,184 @@ component PageHead inherits Rectangle {
     }
 }
 
+// A service or plugin icon, or its first letter when it has none.
+component IconBox inherits Rectangle {
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <string> letter;
+    width: 36px;
+    height: 36px;
+    if root.has-icon: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.icon;
+        image-fit: contain;
+    }
+    if !root.has-icon: Rectangle {
+        border-radius: self.width / 2;
+        background: Theme.accent;
+        Text { text: root.letter; color: Theme.bg; font-size: 18px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+    }
+}
+
+// One setting declared by a plugin. Every change goes out through `edit(key, op, row, col, value)`.
+component FieldView inherits VerticalLayout {
+    in property <FieldRow> f;
+    callback edit(string, string, int, int, string);
+    property <int> cur: root.f.current;
+    spacing: 6px;
+
+    if root.f.kind == "title": SectionTitle { text: root.f.label; }
+    if root.f.kind == "info": VerticalLayout {
+        spacing: 4px;
+        if root.f.label != "": Text { color: Theme.text; text: root.f.label; wrap: word-wrap; }
+        if root.f.help != "": Caption { text: root.f.help; }
+    }
+    if root.f.kind == "toggle": VerticalLayout {
+        spacing: 4px;
+        CheckBox {
+            text: root.f.label;
+            checked: root.f.on;
+            toggled => { root.edit(root.f.key, "bool", 0, 0, self.checked ? "1" : "0"); }
+        }
+        if root.f.help != "": Caption { text: root.f.help; }
+    }
+    if root.f.kind == "number": Opt {
+        title: root.f.label;
+        hint: root.f.help;
+        HorizontalLayout {
+            SpinBox {
+                width: 200px;
+                minimum: root.f.min;
+                maximum: root.f.max;
+                increment: root.f.step;
+                value: root.f.num;
+                edited(v) => { root.edit(root.f.key, "num", 0, 0, "\{v}"); }
+            }
+            Rectangle { }
+        }
+    }
+    if root.f.kind == "decimal" || root.f.kind == "text" || root.f.kind == "url": Opt {
+        title: root.f.label;
+        hint: root.f.help;
+        LineEdit {
+            text: root.f.text;
+            placeholder-text: root.f.placeholder;
+            edited(t) => { root.edit(root.f.key, root.f.kind == "decimal" ? "num" : "text", 0, 0, t); }
+        }
+    }
+    if root.f.kind == "file": Opt {
+        title: root.f.label;
+        hint: root.f.help;
+        HorizontalLayout {
+            spacing: 8px;
+            LineEdit {
+                horizontal-stretch: 1;
+                text: root.f.text;
+                placeholder-text: root.f.placeholder;
+                edited(t) => { root.edit(root.f.key, "text", 0, 0, t); }
+            }
+            Button { text: "Browse"; clicked => { root.edit(root.f.key, "browse", 0, 0, ""); } }
+        }
+    }
+    if root.f.kind == "choice": Opt {
+        title: root.f.label;
+        hint: root.f.help;
+        HorizontalLayout {
+            Segmented {
+                min-width: 0px;
+                pad: 12px;
+                options: root.f.options;
+                current: root.cur;
+                selected(i) => {
+                    root.cur = i;
+                    root.edit(root.f.key, "choice", i, 0, "");
+                }
+            }
+            Rectangle { }
+        }
+    }
+    if root.f.kind == "hours": Opt {
+        title: root.f.label;
+        hint: root.f.help;
+        HorizontalLayout {
+            spacing: 12px;
+            Text { color: Theme.text-dim; text: "From"; vertical-alignment: center; }
+            SpinBox {
+                width: 150px;
+                minimum: 0;
+                maximum: 23;
+                value: root.f.num;
+                edited(v) => { root.edit(root.f.key, "num", 0, 0, "\{v}"); }
+            }
+            Text { color: Theme.text-dim; text: "to"; vertical-alignment: center; }
+            SpinBox {
+                width: 150px;
+                minimum: 0;
+                maximum: 24;
+                value: root.f.num2;
+                edited(v) => { root.edit(root.f.key2, "num", 0, 0, "\{v}"); }
+            }
+            Rectangle { }
+        }
+    }
+    if root.f.kind == "button": VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            Button { text: root.f.label; clicked => { root.edit(root.f.key, "button", 0, 0, ""); } }
+            Rectangle { }
+        }
+        if root.f.help != "": Caption { text: root.f.help; }
+    }
+    if root.f.kind == "list": VerticalLayout {
+        spacing: 6px;
+        Text { color: Theme.text; text: root.f.label; }
+        if root.f.help != "": Caption { text: root.f.help; }
+        for r[ri] in root.f.rows: HorizontalLayout {
+            spacing: 8px;
+            for cell[ci] in r.cells: HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text: cell;
+                    placeholder-text: root.f.columns[ci];
+                    edited(t) => { root.edit(root.f.key, "list-edit", ri, ci, t); }
+                }
+                if root.f.col-file[ci]: Button { text: "..."; clicked => { root.edit(root.f.key, "list-browse", ri, ci, ""); } }
+            }
+            Button { text: "Remove"; clicked => { root.edit(root.f.key, "list-remove", ri, 0, ""); } }
+        }
+        HorizontalLayout {
+            Button { text: "Add"; clicked => { root.edit(root.f.key, "list-add", 0, 0, ""); } }
+            Rectangle { }
+        }
+    }
+}
+
 export component ServicesTab inherits Rectangle {
     in property <[SvcRow]> rows;
-    in property <[RdpRow]> rdp-rows;
-    callback rdp-edit(int, string, string);
-    callback rdp-add();
-    callback rdp-remove(int);
+    in property <[PluginRow]> plugins;
     in-out property <SvcOptsUi> so;
     callback row-bool(int, string, bool);
     callback row-text(int, string, string);
     callback row-group(int, int);
     callback row-remove(int);
-    callback add(string, string, int);
+    // (scope "p:<plugin>" or "i:<instance>", key, op, row, column, value)
+    callback field(string, string, string, int, int, string);
+    // (plugin, op): enable, disable, restart, open-settings, open-folder, add, rescan
+    callback plugin(string, string);
     callback opt-bool(string, bool);
     callback opt-int(string, int);
     callback opt-day(int, bool);
     callback reset();
     callback sound-action(int);
     callback signin-sound-action(int);
-    // -1 list of services, -2 options shared by all services, 0.. one service
+    // -1 overview, -2 options shared by all services, -3 one plugin (plugin-page), 0.. one service
     in-out property <int> page: -1;
-    property <int> new-group: 0;
+    in-out property <int> plugin-page: -1;
     property <bool> on-svc: root.page >= 0 && root.page < root.rows.length;
-    property <string> kind: root.on-svc ? root.rows[root.page].adapter : "";
+    property <bool> on-plugin: root.page == -3 && root.plugin-page >= 0 && root.plugin-page < root.plugins.length;
 
     ScrollView {
         VerticalLayout {
@@ -102,22 +257,12 @@ export component ServicesTab inherits Rectangle {
                         background: card-ta.pressed ? Theme.pressed : card-ta.has-hover ? Theme.selected : Theme.hover;
                         animate background { duration: 100ms; }
                         card-ta := TouchArea { clicked => { root.page = i; } }
-                        if r.has-icon: Image {
+                        IconBox {
                             x: 14px;
                             y: 14px;
-                            width: 36px;
-                            height: 36px;
-                            source: r.icon;
-                            image-fit: contain;
-                        }
-                        if !r.has-icon: Rectangle {
-                            x: 14px;
-                            y: 14px;
-                            width: 36px;
-                            height: 36px;
-                            border-radius: 18px;
-                            background: Theme.accent;
-                            Text { text: r.letter; color: Theme.bg; font-size: 18px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                            icon: r.icon;
+                            has-icon: r.has-icon;
+                            letter: r.letter;
                         }
                         Text {
                             x: 14px;
@@ -132,9 +277,11 @@ export component ServicesTab inherits Rectangle {
                         Text {
                             x: 14px;
                             y: 80px;
-                            text: (r.group == 1 ? "Work" : "Personal") + (r.enabled ? "" : " - off");
+                            width: parent.width - 28px;
+                            text: (r.group == 1 ? "Work" : "Personal") + " - " + r.plugin-name + (r.enabled ? "" : " - off");
                             color: Theme.text-dim;
                             font-size: 12px;
+                            overflow: elide;
                         }
                         CheckBox {
                             x: parent.width - 34px;
@@ -148,35 +295,131 @@ export component ServicesTab inherits Rectangle {
                 Text { color: Theme.text; text: "Add a service"; }
                 HorizontalLayout {
                     spacing: 8px;
-                    new-name := LineEdit { width: 140px; placeholder-text: "name"; }
-                    new-url := LineEdit { horizontal-stretch: 1; placeholder-text: "https://..."; }
-                    Segmented {
-                        min-width: 0px;
-                        pad: 12px;
-                        options: ["Personal", "Work"];
-                        current: root.new-group;
-                        selected(g) => { root.new-group = g; }
+                    alignment: start;
+                    for p in root.plugins: HorizontalLayout {
+                        visible: p.can-add;
+                        width: p.can-add ? self.preferred-width : 0px;
+                        Button { text: "+ " + p.name; clicked => { root.plugin(p.id, "add"); } }
                     }
-                    Button {
-                        text: "Add";
+                }
+
+                SectionTitle { text: "Plugins"; }
+                Caption { text: "Every service is a plugin: a separate program in its own folder. Click one for its details and settings."; }
+                for p[i] in root.plugins: Rectangle {
+                    height: 64px;
+                    border-radius: 8px;
+                    background: plug-ta.pressed ? Theme.pressed : plug-ta.has-hover ? Theme.selected : Theme.hover;
+                    animate background { duration: 100ms; }
+                    plug-ta := TouchArea {
                         clicked => {
-                            root.add(new-name.text, new-url.text, root.new-group);
-                            new-name.text = "";
-                            new-url.text = "";
+                            root.plugin-page = i;
+                            root.page = -3;
+                        }
+                    }
+                    HorizontalLayout {
+                        padding: 14px;
+                        spacing: 14px;
+                        IconBox {
+                            icon: p.icon;
+                            has-icon: p.has-icon;
+                            letter: p.letter;
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: p.name + (p.version == "" ? "" : "  " + p.version);
+                                color: Theme.text;
+                                font-size: 14px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: p.error != "" ? p.error : p.status;
+                                color: Theme.text-dim;
+                                font-size: 12px;
+                                overflow: elide;
+                            }
+                        }
+                        CheckBox {
+                            width: 24px;
+                            checked: p.enabled;
+                            toggled => { root.plugin(p.id, self.checked ? "enable" : "disable"); }
                         }
                     }
                 }
-                Caption { text: "Services added here show a count from the page title, e.g. \"(3) Inbox\"."; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button { text: "Look for new plugins"; clicked => { root.plugin("", "rescan"); } }
+                    Rectangle { }
+                }
+
                 SectionTitle { text: "Settings for every service"; }
-                Caption { text: "Schedule, flashing, sounds, mail lists, badges, memory and developer options."; }
+                Caption { text: "Schedule, flashing, sounds, item lists, badges, memory and developer options."; }
                 HorizontalLayout {
                     Button { text: "All services settings"; clicked => { root.page = -2; } }
                     Rectangle { }
                 }
             }
 
+            // ---------- one plugin ----------
+            if root.on-plugin: VerticalLayout {
+                property <PluginRow> p: root.plugins[root.plugin-page];
+                spacing: 14px;
+                PageHead {
+                    title: p.name;
+                    back => { root.page = -1; }
+                }
+                HorizontalLayout {
+                    spacing: 14px;
+                    IconBox {
+                        icon: p.icon;
+                        has-icon: p.has-icon;
+                        letter: p.letter;
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        Text { color: Theme.text; text: p.description; wrap: word-wrap; }
+                        Caption { text: "Version " + (p.version == "" ? "?" : p.version) + " - " + p.status; }
+                        if p.error != "": Text { color: Theme.accent; text: p.error; wrap: word-wrap; }
+                        Caption { text: p.dir; }
+                    }
+                }
+                CheckBox {
+                    text: "Enabled";
+                    checked: p.enabled;
+                    toggled => { root.plugin(p.id, self.checked ? "enable" : "disable"); }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Button { text: "Restart"; clicked => { root.plugin(p.id, "restart"); } }
+                    Button { text: "Open folder"; clicked => { root.plugin(p.id, "open-folder"); } }
+                    if p.settings-window: Button { text: "More settings"; clicked => { root.plugin(p.id, "open-settings"); } }
+                    if p.can-add: Button { text: "Add a service"; clicked => { root.plugin(p.id, "add"); } }
+                }
+
+                SectionTitle { text: "Services"; }
+                for r[i] in root.rows: HorizontalLayout {
+                    visible: r.plugin == p.id;
+                    height: r.plugin == p.id ? self.preferred-height : 0px;
+                    Button { text: r.name + (r.enabled ? "" : " (off)"); clicked => { root.page = i; } }
+                    Rectangle { }
+                }
+
+                SectionTitle { text: "Settings"; }
+                if p.fields.length == 0: Caption { text: "This plugin has no settings of its own."; }
+                for f in p.fields: FieldView {
+                    f: f;
+                    edit(k, op, r, c, v) => { root.field("p:" + p.id, k, op, r, c, v); }
+                }
+            }
+
             // ---------- one service ----------
             if root.on-svc: VerticalLayout {
+                property <SvcRow> s: root.rows[root.page];
                 spacing: 14px;
                 PageHead {
                     title: name-edit.text;
@@ -185,26 +428,14 @@ export component ServicesTab inherits Rectangle {
                 SectionTitle { text: "General"; }
                 CheckBox {
                     text: "Enabled";
-                    checked: root.rows[root.page].enabled;
+                    checked: s.enabled;
                     toggled => { root.row-bool(root.page, "enabled", self.checked); }
                 }
                 Opt {
                     title: "Name";
-                    visible: root.kind != "rdp";
-                    height: root.kind != "rdp" ? self.preferred-height : 0px;
                     name-edit := LineEdit {
-                        text: root.rows[root.page].name;
+                        text: s.name;
                         edited(t) => { root.row-text(root.page, "name", t); }
-                    }
-                }
-                Opt {
-                    title: "Address";
-                    visible: root.kind != "rdp";
-                    height: root.kind != "rdp" ? self.preferred-height : 0px;
-                    hint: "Name and address changes apply the next time the taskbar starts.";
-                    LineEdit {
-                        text: root.rows[root.page].url;
-                        edited(t) => { root.row-text(root.page, "url", t); }
                     }
                 }
                 Opt {
@@ -213,120 +444,41 @@ export component ServicesTab inherits Rectangle {
                         min-width: 0px;
                         pad: 12px;
                         options: ["Personal", "Work"];
-                        current: root.rows[root.page].group;
+                        current: s.group;
                         selected(g) => { root.row-group(root.page, g); }
                     }
                 }
                 CheckBox {
                     text: "Flash the taskbar for this service";
-                    visible: root.kind != "rdp";
-                    height: root.kind != "rdp" ? self.preferred-height : 0px;
-                    checked: root.rows[root.page].flash;
+                    checked: s.flash;
                     toggled => { root.row-bool(root.page, "flash", self.checked); }
                 }
 
-                if root.kind == "rdp": VerticalLayout {
-                    spacing: 14px;
-                    SectionTitle { text: "Remote Desktop"; }
-                    Caption { text: "Each script becomes an entry in the flyout. A .ps1 runs with PowerShell, an .rdp file opens in Remote Desktop. Entries whose file is missing stay hidden."; }
-                    for s[i] in root.rdp-rows: HorizontalLayout {
-                        spacing: 8px;
-                        LineEdit {
-                            width: 160px;
-                            placeholder-text: "name";
-                            text: s.name;
-                            edited(t) => { root.rdp-edit(i, "name", t); }
-                        }
-                        LineEdit {
-                            horizontal-stretch: 1;
-                            placeholder-text: "C:\\path\\to\\script.ps1";
-                            text: s.path;
-                            edited(t) => { root.rdp-edit(i, "path", t); }
-                        }
-                        Button { text: "Remove"; clicked => { root.rdp-remove(i); } }
-                    }
-                    HorizontalLayout {
-                        Button { text: "Add script"; clicked => { root.rdp-add(); } }
-                        Rectangle { }
-                    }
+                SectionTitle { text: s.plugin-name; }
+                if s.plugin-index < 0: Caption { text: "The plugin \"" + s.plugin + "\" is not installed, so this service can't run."; }
+                for f in s.fields: FieldView {
+                    f: f;
+                    edit(k, op, r, c, v) => { root.field("i:" + s.id, k, op, r, c, v); }
                 }
-                if root.kind == "gmail": VerticalLayout {
-                    spacing: 14px;
-                    SectionTitle { text: "Gmail"; }
-                    Caption { text: "Unread count comes from the inbox feed. Mail list and preview options are under All services settings."; }
-                }
-                if root.kind == "messenger": VerticalLayout {
-                    spacing: 14px;
-                    SectionTitle { text: "Messenger"; }
-                    Caption { text: "Muted chats never count, flash or play a sound."; }
-                    NumOpt {
-                        title: "Ignore reaction-only unread older than (hours)";
-                        hint: "Messenger sometimes keeps a chat unread after someone only reacted. 0 never ignores.";
-                        maximum: 720;
-                        value: root.so.stale;
-                        edited(v) => { root.so.stale = v; root.opt-int("stale_hours", v); }
-                    }
-                }
-                if root.kind == "outlook" || root.kind == "teams": VerticalLayout {
-                    spacing: 14px;
-                    SectionTitle { text: "Session expired"; }
-                    CheckBox {
-                        text: "Play a sound when " + root.rows[root.page].name + " asks to sign in again";
-                        checked: root.so.signin;
-                        toggled => { root.so.signin = self.checked; root.opt-bool("signin_alert", self.checked); }
-                    }
-                    SoundRow {
-                        label: "Sound";
-                        file: root.so.signin-sound-name;
-                        fallback: "same as new mail";
-                        action(a) => { root.signin-sound-action(a); }
-                    }
-                    Caption { text: "Applies to both Outlook and Teams. A red ! also shows on the service and its group; click it to open the sign-in."; }
-                }
-                if root.kind == "teams": VerticalLayout {
-                    spacing: 14px;
-                    SectionTitle { text: "Teams" ; }
-                    CheckBox {
-                        text: "Count the Activity badge as well as Chat";
-                        checked: root.so.activity;
-                        toggled => { root.so.activity = self.checked; root.opt-bool("teams_activity", self.checked); }
-                    }
-                    CheckBox {
-                        text: "Keep Followed threads open in the background and list them";
-                        checked: root.so.threads;
-                        toggled => { root.so.threads = self.checked; root.opt-bool("teams_threads", self.checked); }
-                    }
-                    CheckBox {
-                        text: "Hold status as Available during set hours";
-                        checked: root.so.avail;
-                        toggled => { root.so.avail = self.checked; root.opt-bool("teams_available", self.checked); }
-                    }
-                    HorizontalLayout {
-                        visible: root.so.avail;
-                        height: root.so.avail ? self.preferred-height : 0px;
-                        spacing: 20px;
-                        NumOpt {
-                            title: "From (hour)";
-                            maximum: 23;
-                            value: root.so.avail-start;
-                            edited(v) => { root.so.avail-start = v; root.opt-int("avail_start", v); }
+                if s.plugin-index >= 0: HorizontalLayout {
+                    Button {
+                        text: "Plugin details and settings";
+                        clicked => {
+                            root.plugin-page = s.plugin-index;
+                            root.page = -3;
                         }
-                        NumOpt {
-                            title: "To (hour)";
-                            maximum: 24;
-                            value: root.so.avail-end;
-                            edited(v) => { root.so.avail-end = v; root.opt-int("avail_end", v); }
-                        }
-                        Rectangle { }
                     }
-                    Caption { text: "Runs on the schedule days of the Work group. Outside the hours Teams goes back to automatic status."; }
+                    Rectangle { }
                 }
 
-                SectionTitle { text: "Remove" ; }
+                SectionTitle { text: "Remove"; }
                 HorizontalLayout {
                     Button {
                         text: "Remove this service";
-                        clicked => { root.row-remove(root.page); root.page = -1; }
+                        clicked => {
+                            root.row-remove(root.page);
+                            root.page = -1;
+                        }
                     }
                     Rectangle { }
                 }
@@ -384,12 +536,12 @@ export component ServicesTab inherits Rectangle {
 
                 SectionTitle { text: "Flashing and sound"; }
                 CheckBox {
-                    text: "Flash when new mail arrives";
+                    text: "Flash when something new arrives";
                     checked: root.so.flash;
                     toggled => { root.so.flash = self.checked; root.opt-bool("flash", self.checked); }
                 }
                 CheckBox {
-                    text: "Play a sound when new mail arrives";
+                    text: "Play a sound when something new arrives";
                     checked: root.so.sound;
                     toggled => { root.so.sound = self.checked; root.opt-bool("sound", self.checked); }
                 }
@@ -402,23 +554,37 @@ export component ServicesTab inherits Rectangle {
                 Caption { text: "Each service can also be switched off on its own page."; }
                 NumOpt {
                     title: "Settle time (seconds)";
-                    hint: "Mail already there when a service starts doesn't flash during this time.";
+                    hint: "Items already there when a service starts don't flash during this time.";
                     maximum: 300;
                     value: root.so.settle;
                     edited(v) => { root.so.settle = v; root.opt-int("flash_settle", v); }
                 }
                 NumOpt {
                     title: "Hover guard (ms)";
-                    hint: "A mail list ignores the mouse for this long after opening, so it doesn't stop flashing by accident.";
+                    hint: "A list ignores the mouse for this long after opening, so it doesn't stop flashing by accident.";
                     maximum: 3000;
                     increment: 50;
                     value: root.so.guard;
                     edited(v) => { root.so.guard = v; root.opt-int("hover_guard", v); }
                 }
 
-                SectionTitle { text: "Mail lists"; }
+                SectionTitle { text: "Session expired"; }
                 CheckBox {
-                    text: "Click a service to list its unread mail";
+                    text: "Play a sound when a service asks to sign in again";
+                    checked: root.so.signin;
+                    toggled => { root.so.signin = self.checked; root.opt-bool("signin_alert", self.checked); }
+                }
+                SoundRow {
+                    label: "Sound";
+                    file: root.so.signin-sound-name;
+                    fallback: "same as new items";
+                    action(a) => { root.signin-sound-action(a); }
+                }
+                Caption { text: "A red ! also shows on the service and its group; click it to open the sign-in."; }
+
+                SectionTitle { text: "Item lists"; }
+                CheckBox {
+                    text: "Click a service to list its unread items";
                     checked: root.so.list;
                     toggled => { root.so.list = self.checked; root.opt-bool("mail_list", self.checked); }
                 }
@@ -428,7 +594,7 @@ export component ServicesTab inherits Rectangle {
                     toggled => { root.so.preview = self.checked; root.opt-bool("mail_preview", self.checked); }
                 }
                 NumOpt {
-                    title: "Most mails listed";
+                    title: "Most items listed";
                     minimum: 1;
                     maximum: 20;
                     value: root.so.max;
@@ -436,22 +602,22 @@ export component ServicesTab inherits Rectangle {
                 }
                 NumOpt {
                     title: "Refresh interval (seconds)";
-                    hint: "How often Outlook, Messenger and Teams re-read their lists. Gmail never goes below 10.";
+                    hint: "How often plugins re-read their lists. Some services enforce a longer minimum.";
                     minimum: 1;
                     maximum: 120;
                     value: root.so.poll;
                     edited(v) => { root.so.poll = v; root.opt-int("poll", v); }
                 }
 
-                SectionTitle { text: "Mail panel"; }
+                SectionTitle { text: "Item panel"; }
                 CheckBox {
-                    text: "Open a clicked mail in the panel beside the list";
+                    text: "Open a clicked item in the panel beside the list";
                     checked: root.so.panel;
                     toggled => { root.so.panel = self.checked; root.opt-bool("open_in_panel", self.checked); }
                 }
                 Caption { text: "Off opens it in the service's full window instead."; }
                 CheckBox {
-                    text: "Widen the panel to fit wide mails";
+                    text: "Widen the panel to fit wide items";
                     checked: root.so.widen;
                     toggled => { root.so.widen = self.checked; root.opt-bool("panel_widen", self.checked); }
                 }
@@ -475,7 +641,7 @@ export component ServicesTab inherits Rectangle {
 
                 SectionTitle { text: "Developer"; }
                 CheckBox {
-                    text: "Dev mode (DevTools port, applies at next start)";
+                    text: "Dev mode (DevTools port and plugin logging, applies at next start)";
                     checked: root.so.dev;
                     toggled => { root.so.dev = self.checked; root.opt-bool("dev", self.checked); }
                 }

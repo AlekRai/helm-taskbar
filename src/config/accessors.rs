@@ -81,12 +81,25 @@ pub(crate) fn save_start_pins(pins: Vec<String>) {
     mutate(|c| c.start_pins = pins);
 }
 
-pub(crate) fn load_services() -> Vec<webservices::ServiceCfg> {
-    with_store(|st| st.cfg.services.clone().unwrap_or_else(webservices::default_services))
+// Configured service instances, or every installed plugin's default instances when none are configured.
+pub(crate) fn load_services() -> Vec<ServiceCfg> {
+    with_store(|st| st.cfg.services.clone()).unwrap_or_else(crate::plugins::default_services)
 }
 
-pub(crate) fn save_services(list: Vec<webservices::ServiceCfg>) {
+pub(crate) fn save_services(list: Vec<ServiceCfg>) {
     mutate(|c| c.services = Some(list));
+}
+
+// The user's settings for a plugin ([plugins.<id>]); missing keys use the manifest defaults.
+pub(crate) fn load_plugin_cfg(id: &str) -> toml::Table {
+    with_store(|st| st.cfg.plugins.get(id).cloned().unwrap_or_default())
+}
+
+pub(crate) fn update_plugin_cfg(id: &str, f: impl FnOnce(&mut toml::Table)) {
+    mutate(|c| {
+        f(c.plugins.entry(id.to_string()).or_default());
+        c.plugins.retain(|_, t| !t.is_empty());
+    });
 }
 
 pub(crate) fn load_svc() -> std::rc::Rc<SvcOpts> {

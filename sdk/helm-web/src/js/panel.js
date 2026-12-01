@@ -1,11 +1,11 @@
-// Mail panel: shows only the open conversation by hiding everything else in Gmail's page.
-// The element holding just the open mail, per site.
+// Mail panel: shows only the open conversation by hiding everything else in the page.
+// The element holding just the open item comes from the plugin (window.__panel.sel).
 function panelSel() {
-  if (location.hostname === 'mail.google.com') return '.aeF';
-  if (/outlook\.(cloud\.microsoft|office\.com|live\.com)$/.test(location.hostname)) return '#ReadingPaneContainerId';
-  if (/(^|\.)messenger\.com$/.test(location.hostname)) return '[role=main]';
-  if (/(^|\.)teams\.(cloud\.)?microsoft(\.com)?$/.test(location.hostname)) return '[data-tid="app-layout-area--main"]';
-  return '';
+  return (window.__panel && window.__panel.sel) || '';
+}
+// Pages that mount popups outside the conversation (Messenger) hide each existing sibling instead.
+function panelIsolate() {
+  return !!(window.__panel && window.__panel.isolate);
 }
 // First opaque background at or above the element, so dark pages keep their dark panel.
 function panelBg(el) {
@@ -29,7 +29,7 @@ function panelBg(el) {
     s.id = '__panel';
     // Messenger mounts popups (emoji picker, menus) outside the conversation, so only what exists now is hidden (each element, so later children of old containers show).
     var hide = 'body *{visibility:hidden!important}' + sel + ',' + sel + ' *{visibility:visible!important}';
-    if (/(^|\.)messenger\.com$/.test(location.hostname)) {
+    if (panelIsolate()) {
       for (var e = target; e && e !== document.body; e = e.parentElement) {
         Array.from(e.parentElement.children).forEach(function (c) {
           if (c === e || c.contains(target)) return;

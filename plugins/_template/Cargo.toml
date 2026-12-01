@@ -1,0 +1,20 @@
+[package]
+name = "hello"
+version = "0.1.0"
+description = "Helm plugin template"
+license = "GPL-3.0-only"
+edition = "2024"
+
+# Must match `command` in plugin.toml (without ".exe").
+[[bin]]
+name = "helm-hello"
+path = "src/main.rs"
+
+[dependencies]
+helm-plugin-sdk = { path = "../../sdk/helm-plugin-sdk" }
+
+# Built on its own, not as part of a parent workspace.
+[workspace]
+
+[profile.release]
+strip = true

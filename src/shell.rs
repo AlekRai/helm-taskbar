@@ -151,8 +151,9 @@ unsafe fn create_bar(monitor: isize, rect: RECT) {
         ui.on_svc_right_clicked(move |k| crate::services::group_right_clicked(monitor, k as usize));
         ui.on_svc_signin_clicked(|k| crate::services::signin_clicked(k as usize));
         ui.on_clock_hovered(move |on| crate::popup::clock_hovered(monitor, on));
-        ui.on_meet_clicked(move || crate::popup::toggle_meeting_flyout(monitor));
-        ui.on_meet_right_clicked(move || crate::services::meeting_right_clicked(monitor));
+        ui.on_chip_clicked(move |i| crate::services::chip_clicked(monitor, i as usize));
+        ui.on_chip_right_clicked(move |i| crate::services::chip_right_clicked(monitor, i as usize));
+        ui.on_chip_hovered(move |i, on| crate::popup::chip_hovered(monitor, i, on));
         ui.on_strip_drag_moved(move |k, c| crate::services::strip_drag_moved(monitor, k, c));
         ui.on_strip_dropped(move |k, c| crate::services::strip_dropped(monitor, k, c));
         ui.on_svc_hovered(move |k, on| crate::popup::svc_hovered(monitor, k, on));
@@ -317,6 +318,18 @@ fn log_fullscreen(bar: HWND, full: bool, class: &str, r: &RECT) {
     }
 }
 
+fn fullscreen_candidate(r: &RECT, m: &RECT) -> Option<bool> {
+    let mon_area = (m.right - m.left) as i64 * (m.bottom - m.top) as i64;
+    let width = (r.right.min(m.right) - r.left.max(m.left)).max(0) as i64;
+    let height = (r.bottom.min(m.bottom) - r.top.max(m.top)).max(0) as i64;
+    // Neighboring maximized windows can overlap through their invisible resize borders.
+    if mon_area <= 0 || width * height * 2 < mon_area {
+        return None;
+    }
+    let slack = 2;
+    Some(r.left <= m.left + slack && r.top <= m.top + slack && r.right >= m.right - slack && r.bottom >= m.bottom - slack)
+}
+
 // The topmost large window on the bar's monitor covering the whole monitor (fullscreen video, games) means the bar must
 // get out of the way. Using z-order rather than the foreground window keeps it hidden while another monitor has focus.
 unsafe fn fullscreen_on(bar: HWND) -> bool {
@@ -329,7 +342,6 @@ unsafe fn fullscreen_on(bar: HWND) -> bool {
             return false;
         }
         let m = mi.rcMonitor;
-        let mon_area = (m.right - m.left) as i64 * (m.bottom - m.top) as i64;
         let mut h = GetTopWindow(None).ok();
         while let Some(w) = h {
             h = GetWindow(w, GW_HWNDNEXT).ok();
@@ -351,16 +363,8 @@ unsafe fn fullscreen_on(bar: HWND) -> bool {
             if GetWindowRect(w, &mut r).is_err() {
                 continue;
             }
-            // A window spanning several monitors (e.g. Remote Desktop on all screens) counts for each one it overlaps.
-            if r.right <= m.left || r.left >= m.right || r.bottom <= m.top || r.top >= m.bottom {
-                continue;
-            }
-            let area = (r.right - r.left).max(0) as i64 * (r.bottom - r.top).max(0) as i64;
-            if area * 2 < mon_area {
-                continue;
-            }
-            let slack = 2;
-            let full = r.left <= m.left + slack && r.top <= m.top + slack && r.right >= m.right - slack && r.bottom >= m.bottom - slack;
+            // Spanning fullscreen windows qualify independently on every monitor they cover.
+            let Some(full) = fullscreen_candidate(&r, &m) else { continue };
             log_fullscreen(bar, full, &class, &r);
             return full;
         }
@@ -420,5 +424,59 @@ pub(crate) unsafe fn restore_native_taskbars() {
             let _ = ShowWindow(native, SW_SHOWNA);
         }
         crate::start::resume_search_host();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LEFT: RECT = RECT { left: 0, top: 0, right: 2560, bottom: 1440 };
+    const RIGHT: RECT = RECT { left: 2560, top: 0, right: 5120, bottom: 1440 };
+
+    #[test]
+    fn fullscreen_ignores_neighboring_resize_borders() {
+        let left_maximized = RECT { left: -8, top: -8, right: 2568, bottom: 1400 };
+        let right_maximized = RECT { left: 2552, top: -8, right: 5128, bottom: 1400 };
+        assert_eq!(fullscreen_candidate(&left_maximized, &RIGHT), None);
+        assert_eq!(fullscreen_candidate(&right_maximized, &LEFT), None);
+        assert_eq!(fullscreen_candidate(&left_maximized, &LEFT), Some(false));
+        assert_eq!(fullscreen_candidate(&right_maximized, &RIGHT), Some(false));
+    }
+
+    #[test]
+    fn fullscreen_ignores_vertical_overlap_on_negative_monitor() {
+        let above = RECT { left: 0, top: -1440, right: 2560, bottom: 0 };
+        let below_maximized = RECT { left: -8, top: -8, right: 2568, bottom: 1400 };
+        assert_eq!(fullscreen_candidate(&below_maximized, &above), None);
+        assert_eq!(fullscreen_candidate(&above, &above), Some(true));
+    }
+
+    #[test]
+    fn fullscreen_preserves_spanning_windows_and_slack() {
+        let spanning = RECT { left: 0, top: 0, right: 5120, bottom: 1440 };
+        assert_eq!(fullscreen_candidate(&spanning, &LEFT), Some(true));
+        assert_eq!(fullscreen_candidate(&spanning, &RIGHT), Some(true));
+        let inset = RECT { left: 2, top: 2, right: 2558, bottom: 1438 };
+        assert_eq!(fullscreen_candidate(&inset, &LEFT), Some(true));
+        assert_eq!(fullscreen_candidate(&LEFT, &RIGHT), None);
+    }
+
+    #[test]
+    fn fullscreen_requires_half_monitor_overlap() {
+        let below_half = RECT { left: -2560, top: 0, right: 1279, bottom: 1440 };
+        let half = RECT { right: 1280, ..below_half };
+        assert_eq!(fullscreen_candidate(&below_half, &LEFT), None);
+        assert_eq!(fullscreen_candidate(&half, &LEFT), Some(false));
+    }
+
+    #[test]
+    fn fullscreen_scan_reaches_window_behind_neighbor() {
+        let neighbor = RECT { left: -8, top: -8, right: 2568, bottom: 1400 };
+        let windows = [neighbor, RIGHT];
+        assert_eq!(windows.iter().find_map(|r| fullscreen_candidate(r, &RIGHT)), Some(true));
+        let local_maximized = RECT { left: 2552, top: -8, right: 5128, bottom: 1400 };
+        let windows = [neighbor, local_maximized, RIGHT];
+        assert_eq!(windows.iter().find_map(|r| fullscreen_candidate(r, &RIGHT)), Some(false));
     }
 }

@@ -34,7 +34,7 @@ pub(crate) fn toggle_tray_flyout(monitor: isize) {
     }
     ui.set_svcs(ModelRc::default());
     ui.set_mail(ModelRc::default());
-    ui.set_meets(ModelRc::default());
+    ui.set_chip_rows(ModelRc::default());
     let (cols, w, h) = fly_size(items.len(), scale);
     ui.set_cols(cols);
     ui.set_items(ModelRc::new(VecModel::from(items)));
@@ -57,14 +57,12 @@ const MAIL_FLY_WIDTH: f32 = 440.0;
 const MAIL_FLY_MIN_WIDTH: f32 = 240.0;
 
 // Fits the mail list to its longest title (name column starts at 38px, tick button takes 42px, 12px margin).
-fn mail_panel_width(rows: &[(SvcItem, Option<String>)]) -> f32 {
+fn mail_panel_width(rows: &[(SvcItem, String)]) -> f32 {
     let longest = rows.iter().map(|r| unsafe { crate::tasks::measure_text(r.0.name.as_str()) }).fold(0.0, f32::max);
     // Slint renders 13px text a little wider than the 14px GDI measurement scaled down.
     (38.0 + 42.0 + 12.0 + longest * 1.05).clamp(MAIL_FLY_MIN_WIDTH, MAIL_FLY_WIDTH)
 }
 const MAIL_PANEL_WIDTH: f32 = 560.0;
-// Messenger switches to its narrow mobile layout below 768px, which breaks the single-conversation view.
-const MESSENGER_PANEL_WIDTH: f32 = 800.0;
 const MAIL_PANEL_HEIGHT: f32 = 760.0;
 
 fn svc_fly_size(n: usize, scale: f32) -> (i32, i32) {
@@ -101,27 +99,33 @@ pub(crate) fn toggle_services_flyout(monitor: isize, kind: usize) {
     }
     ui.set_items(ModelRc::default());
     ui.set_mail(ModelRc::default());
-    ui.set_meets(ModelRc::default());
+    ui.set_chip_rows(ModelRc::default());
     ui.set_sel_svc(-1);
     ui.set_svcs(ModelRc::new(VecModel::from(rows.into_iter().map(|r| r.0).collect::<Vec<_>>())));
     let (w, h) = svc_fly_size(ui.get_svcs().row_count(), scale);
     show_fly(hwnd, rect, w, h, scale);
 }
 
-const MEET_FLY_WIDTH: f32 = 340.0;
+const CHIP_FLY_WIDTH: f32 = 340.0;
 
-// Opens the flyout listing today's meetings, each with a Join button.
-pub(crate) fn toggle_meeting_flyout(monitor: isize) {
+fn chip_fly_height(n: usize, scale: f32) -> i32 {
+    ((n as f32 * 46.0 + 10.0) * scale).round() as i32
+}
+
+// Opens the flyout listing a plugin chip's rows (e.g. today's meetings, each with a Join button).
+pub(crate) fn toggle_chip_flyout(monitor: isize, plugin: &str, chip: &str) {
     hide_tip();
     if POPUPS.with(|p| p.borrow().as_ref().is_some_and(|p| p.fly_open)) {
         close_popups();
         return;
     }
+    let same_chip = TRACK.with(|t| *t.chip.borrow() == (plugin.to_string(), chip.to_string()));
     let recent = TRACK
         .with(|t| t.closed_at.take())
         .is_some_and(|(t, k, m)| k == 3 && m == monitor && t.elapsed() < Duration::from_millis(400))
-        && TRACK.with(|t| t.fly_kind.get()) == MEET_KIND;
-    let rows = crate::services::meeting_rows();
+        && TRACK.with(|t| t.fly_kind.get()) == CHIP_KIND
+        && same_chip;
+    let rows = crate::services::chip_lines(plugin, chip);
     let Some((rect, scale)) = with_bar(monitor, |b| (b.rect, b.scale)) else { return };
     if recent || rows.is_empty() {
         return;
@@ -129,7 +133,8 @@ pub(crate) fn toggle_meeting_flyout(monitor: isize) {
     TRACK.with(|t| {
         t.open_mon.set(monitor);
         t.fly_mon.set(monitor);
-        t.fly_kind.set(MEET_KIND);
+        t.fly_kind.set(CHIP_KIND);
+        *t.chip.borrow_mut() = (plugin.to_string(), chip.to_string());
     });
     close_popups();
     let Some((ui, hwnd)) = POPUPS.with(|p| p.borrow().as_ref().map(|p| (p.fly.clone_strong(), p.fly_hwnd))) else {
@@ -143,25 +148,36 @@ pub(crate) fn toggle_meeting_flyout(monitor: isize) {
     ui.set_svcs(ModelRc::default());
     ui.set_sel_svc(-1);
     let n = rows.len();
-    ui.set_meets(ModelRc::new(VecModel::from(rows)));
-    show_fly(hwnd, rect, (MEET_FLY_WIDTH * scale).round() as i32, ((n as f32 * 46.0 + 10.0) * scale).round() as i32, scale);
+    ui.set_chip_rows(ModelRc::new(VecModel::from(rows)));
+    show_fly(hwnd, rect, (CHIP_FLY_WIDTH * scale).round() as i32, chip_fly_height(n, scale), scale);
 }
 
-// Keeps the open meeting flyout's states current; closes it when nothing is left.
-fn refresh_meetings() {
+// A click on a row of the open chip flyout, or on its button: the plugin handles it.
+pub(crate) fn chip_row_action(index: usize, action: &str) {
+    let (plugin, chip) = TRACK.with(|t| t.chip.borrow().clone());
+    let key = crate::services::chip_row_key(&plugin, &chip, index);
+    close_popups();
+    if key.is_some() {
+        crate::plugins::chip_action(&plugin, &chip, key, action);
+    }
+}
+
+// Keeps the open chip flyout's rows current; closes it when the chip or its rows are gone.
+fn refresh_chip_rows() {
     let Some((ui, hwnd)) = POPUPS.with(|p| p.try_borrow().ok().and_then(|p| p.as_ref().map(|p| (p.fly.clone_strong(), p.fly_hwnd)))) else {
         return;
     };
-    let rows = crate::services::meeting_rows();
-    let current = ui.get_meets();
+    let (plugin, chip) = TRACK.with(|t| t.chip.borrow().clone());
+    let rows = crate::services::chip_lines(&plugin, &chip);
+    let current = ui.get_chip_rows();
     if rows.is_empty() {
         close_popups();
         return;
     }
     if rows.len() != current.row_count() {
         let scale = with_bar(TRACK.with(|t| t.fly_mon.get()), |b| b.scale).unwrap_or(1.0);
-        let h = ((rows.len() as f32 * 46.0 + 10.0) * scale).round() as i32;
-        ui.set_meets(ModelRc::new(VecModel::from(rows)));
+        let h = chip_fly_height(rows.len(), scale);
+        ui.set_chip_rows(ModelRc::new(VecModel::from(rows)));
         unsafe {
             let mut r = RECT::default();
             if GetWindowRect(hwnd, &mut r).is_ok() {
@@ -177,8 +193,8 @@ fn refresh_meetings() {
     }
 }
 
-// Opens the n-th row of the open services flyout: a service (Gmail with unread mail also gets a
-// mail panel next to the rows instead of opening right away).
+// Opens the n-th row of the open services flyout: an instance with an item list (unread mail, launcher
+// entries) shows it next to the rows instead of opening right away.
 pub(crate) fn svc_row_clicked(index: usize) {
     let kind = TRACK.with(|t| t.fly_kind.get());
     if kind < 0 {
@@ -187,7 +203,9 @@ pub(crate) fn svc_row_clicked(index: usize) {
     let mon = TRACK.with(|t| t.fly_mon.get());
     let scale = with_bar(mon, |b| b.scale).unwrap_or(1.0);
     let Some(id) = crate::services::members(kind as usize, scale).get(index).map(|r| r.1.clone()) else { return };
-    let mails = if id == "rdp" || load_svc().mail_list { crate::services::mail_rows(&id, scale) } else { Vec::new() };
+    // A launcher's list always shows; a notification list only when mail lists are on.
+    let list = crate::plugins::items(&id).is_some_and(|u| !u.notify || load_svc().mail_list);
+    let mails = if list { crate::services::mail_rows(&id, scale) } else { Vec::new() };
     if mails.is_empty() {
         close_popups();
         crate::services::open(&id);
@@ -235,49 +253,43 @@ pub(crate) fn mail_row_hovered(index: usize, on: bool) {
         return;
     }
     let id = TRACK.with(|t| t.mail_id.borrow().clone());
-    if let Some(url) = crate::services::mail_rows(&id, 1.0).get(index).and_then(|r| r.1.clone()) {
-        crate::services::mail_seen(&id, &url);
+    if let Some(key) = crate::services::mail_rows(&id, 1.0).get(index).map(|r| r.1.clone()) {
+        crate::services::mail_seen(&id, &key);
         refresh_mail_panel();
     }
 }
 
-// Marks the n-th unread mail read in Gmail; the list drops it once the feed is re-read.
+// Asks the plugin to mark the n-th item read; the list drops it at once.
 pub(crate) fn mail_row_read(index: usize) {
     let id = TRACK.with(|t| t.mail_id.borrow().clone());
-    let url = crate::services::mail_rows(&id, 1.0).get(index).and_then(|r| r.1.clone());
-    let Some(url) = url else { return };
-    if id == "rdp" {
+    if !crate::plugins::items(&id).is_some_and(|u| u.mark_read) {
         return;
     }
-    let arg = url.replace('\\', "\\\\").replace('\'', "\\'");
-    webservices::run_script(&id, &format!("window.__markRead && window.__markRead('{arg}')"));
-    crate::services::mark_read_pending(&url);
+    let Some(key) = crate::services::mail_rows(&id, 1.0).get(index).map(|r| r.1.clone()) else { return };
+    crate::services::mark_read(&id, &key);
     refresh_mail_panel();
 }
 
-// Middle click on a mail: opens it in the full service window.
+// Middle click on an item: opens it in the instance's full window (or runs a launcher entry).
 pub(crate) fn mail_row_middle(index: usize) {
     let id = TRACK.with(|t| t.mail_id.borrow().clone());
-    let url = crate::services::mail_rows(&id, 1.0).get(index).and_then(|r| r.1.clone());
+    let key = crate::services::mail_rows(&id, 1.0).get(index).map(|r| r.1.clone());
     close_popups();
-    if let Some(url) = url {
-        if id == "rdp" {
-            crate::services::open(&url);
-            return;
-        }
-        crate::services::open_url(&id, &url);
+    if let Some(key) = key {
+        crate::services::open_item(&id, &key);
     }
 }
 
-// Shows the n-th unread mail alone in a panel beside the flyout.
+// Shows the n-th item alone in a panel beside the flyout.
 pub(crate) fn mail_row_clicked(index: usize) {
-    if TRACK.with(|t| t.mail_id.borrow().as_str() == "rdp") || !load_svc().open_in_panel {
+    let id = TRACK.with(|t| t.mail_id.borrow().clone());
+    let flags = crate::plugins::items(&id).map(|u| (u.panel, u.panel_width));
+    let Some((true, panel_width)) = flags.filter(|_| load_svc().open_in_panel) else {
         mail_row_middle(index);
         return;
-    }
-    let id = TRACK.with(|t| t.mail_id.borrow().clone());
-    let url = crate::services::mail_rows(&id, 1.0).get(index).and_then(|r| r.1.clone());
-    let Some(url) = url else { return };
+    };
+    let key = crate::services::mail_rows(&id, 1.0).get(index).map(|r| r.1.clone());
+    let Some(key) = key else { return };
     let mon = TRACK.with(|t| t.fly_mon.get());
     let Some((screen, scale)) = with_bar(mon, |b| (b.rect, b.scale)) else { return };
     let Some((ui, hwnd)) = POPUPS.with(|p| p.borrow().as_ref().map(|p| (p.fly.clone_strong(), p.fly_hwnd))) else {
@@ -287,7 +299,7 @@ pub(crate) fn mail_row_clicked(index: usize) {
     if unsafe { GetWindowRect(hwnd, &mut r) }.is_err() {
         return;
     }
-    let panel_w = if id.contains("messenger") { MESSENGER_PANEL_WIDTH } else { MAIL_PANEL_WIDTH };
+    let panel_w = panel_width.map_or(MAIL_PANEL_WIDTH, |w| w as f32);
     let w = (panel_w * scale).round() as i32;
     let mut area = screen;
     unsafe {
@@ -300,14 +312,14 @@ pub(crate) fn mail_row_clicked(index: usize) {
     ui.set_sel_mail(index as i32);
     // The panel sits beside the flyout, on the side the mail list grew towards.
     let x = if ui.get_mail_left() { (r.left - w).max(area.left) } else { r.right.min(area.right - w) };
-    crate::services::open_panel(&id, &url, (x, r.bottom - h, w, h));
+    crate::services::open_panel(&id, &key, (x, r.bottom - h, w, h));
 }
 
 thread_local! {
     static LIST_SHOWN: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
 }
 
-fn show_mail_list(id: String, svc_row: usize, rows: Vec<(SvcItem, Option<String>)>, scale: f32) {
+fn show_mail_list(id: String, svc_row: usize, rows: Vec<(SvcItem, String)>, scale: f32) {
     let Some((ui, hwnd)) = POPUPS.with(|p| p.borrow().as_ref().map(|p| (p.fly.clone_strong(), p.fly_hwnd))) else {
         return;
     };
@@ -339,8 +351,8 @@ fn show_mail_list(id: String, svc_row: usize, rows: Vec<(SvcItem, Option<String>
 pub(crate) fn refresh_services_flyout() {
     let open = POPUPS.with(|p| p.try_borrow().ok().is_some_and(|p| p.as_ref().is_some_and(|p| p.fly_open)));
     let kind = TRACK.with(|t| t.fly_kind.get());
-    if open && kind == MEET_KIND {
-        refresh_meetings();
+    if open && kind == CHIP_KIND {
+        refresh_chip_rows();
         return;
     }
     if !open || kind < 0 {
@@ -355,7 +367,7 @@ fn refresh_mail_panel() {
     let Some((ui, hwnd)) = POPUPS.with(|p| p.try_borrow().ok().and_then(|p| p.as_ref().map(|p| (p.fly.clone_strong(), p.fly_hwnd)))) else {
         return;
     };
-    if ui.get_mail().row_count() == 0 || webservices::panel_rect().is_some() {
+    if ui.get_mail().row_count() == 0 || !crate::plugins::popup_rects().is_empty() {
         return;
     }
     ui.set_sel_mail(-1);

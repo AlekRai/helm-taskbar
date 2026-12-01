@@ -12,6 +12,7 @@ mod calendar;
 mod config;
 mod icons;
 mod menu;
+mod plugins;
 mod popup;
 mod prof;
 mod prelude;
@@ -62,6 +63,7 @@ fn tick() {
     }
     t("tick: forget_flashing_dead", forget_flashing_dead);
     t("tick: services::schedule", crate::services::schedule);
+    t("tick: plugins::tick", crate::plugins::tick);
     t("tick: services::track_mail", crate::services::track_mail);
     t("tick: refresh_services_flyout", crate::popup::refresh_services_flyout);
     t("tick: settings::sync_open_window", crate::settings::sync_open_window);
@@ -106,6 +108,7 @@ fn main() {
             setup2.stop();
             // Heavy parts start only after the bars have painted.
             services::start();
+            update::ensure_plugins();
             start::prewarm();
         }
     });
@@ -117,6 +120,7 @@ fn main() {
     lang_timer.start(slint::TimerMode::Repeated, Duration::from_millis(100), || prof::t("lang poll (100 ms)", crate::quick::sync_lang));
 
     let _ = slint::run_event_loop_until_quit();
+    plugins::shutdown_all();
     shutdown_tray();
     unsafe { restore_native_taskbars() };
     if let Some(w) = watchdog.as_mut() {

@@ -1,6 +1,6 @@
 use crate::prelude::*;
 use crate::theme::parse_color;
-use crate::ui::{ColorRow, GridItem, MonRow, NameRule, PresetItem, RdpRow, RuleRow, SettingsWindow, SvcOptsUi, SvcRow, TrayApp};
+use crate::ui::{ColorRow, GridItem, MonRow, NameRule, PresetItem, RuleRow, SettingsWindow, SvcOptsUi, SvcRow, TrayApp};
 
 mod bar;
 mod colors;
@@ -28,10 +28,34 @@ fn lists_snapshot() -> String {
 // Called from the main tick: refreshes the lists when pins/icon-only/rules were changed elsewhere (e.g. bar menu).
 pub(crate) fn sync_open_window() {
     let Some(ui) = WIN.with(|w| w.borrow().as_ref().map(|u| u.clone_strong())) else { return };
-    if !ui.window().is_visible() || lists_snapshot() == LAST_LISTS.with(|l| l.borrow().clone()) {
+    if !ui.window().is_visible() {
+        return;
+    }
+    sync_plugins(&ui);
+    if lists_snapshot() == LAST_LISTS.with(|l| l.borrow().clone()) {
         return;
     }
     populate_lists(&ui);
+}
+
+// Opens settings on the Services tab: an instance's page, a plugin's page, or the overview.
+pub(crate) fn open_services_page(instance: Option<&str>, plugin: Option<&str>) {
+    open_settings();
+    with_window(|ui| {
+        ui.set_tab(8);
+        let rows = ui.get_svc_rows();
+        let plugins = ui.get_svc_plugins();
+        let svc = instance.and_then(|id| rows.iter().position(|r| r.id == id));
+        let plug = plugin.and_then(|id| plugins.iter().position(|p| p.id == id));
+        match (svc, plug) {
+            (Some(i), _) => ui.set_svc_page(i as i32),
+            (None, Some(p)) => {
+                ui.set_svc_plugin_page(p as i32);
+                ui.set_svc_page(-3);
+            }
+            _ => ui.set_svc_page(-1),
+        }
+    });
 }
 
 fn strings(v: Vec<String>) -> ModelRc<SharedString> {

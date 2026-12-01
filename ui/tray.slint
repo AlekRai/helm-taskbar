@@ -1,12 +1,13 @@
 import { Theme } from "theme.slint";
 import { TrayItem, SvcItem, GroupIcon, CountBadge, MeetingGlyph, SigninGlyph } from "bar.slint";
 
-// One of today's meetings in the meeting flyout; state is 0 past, 1 in progress, 2 upcoming.
-export struct MeetRow {
+// One row of a plugin chip's flyout (e.g. today's meetings); state is 0 past, 1 current, 2 upcoming.
+export struct ChipLine {
     title: string,
     time: string,
     state: int,
     status: string,
+    action-label: string,
 }
 
 export component TrayFlyout inherits Window {
@@ -28,9 +29,10 @@ export component TrayFlyout inherits Window {
     // Row of the service whose mail panel is open, and the mail row currently shown (-1: none).
     in property <int> sel-svc: -1;
     in property <int> sel-mail: -1;
-    // Today's meetings (the meeting chip's flyout), each with a Join button unless already over.
-    in property <[MeetRow]> meets;
-    callback meet-join(int);
+    // Rows of the plugin chip whose flyout is open; a row may have a button (action-label).
+    in property <[ChipLine]> chip-rows;
+    callback chip-row-clicked(int);
+    callback chip-row-button(int);
     callback clicked(int, int);
     callback hovered(int, bool);
     callback svc-clicked(int);
@@ -119,13 +121,16 @@ export component TrayFlyout inherits Window {
         background: Theme.popup-border;
     }
 
-    for e[i] in root.meets: Rectangle {
+    for e[i] in root.chip-rows: Rectangle {
         x: 6px;
         y: 6px + i * 46px;
         width: root.width - 12px;
         height: 44px;
         border-radius: Theme.button-radius;
-        background: e.state == 1 ? #3ecf6e22 : transparent;
+        background: e.state == 1 ? #3ecf6e22 : cta.has-hover ? Theme.popup-hover : transparent;
+        cta := TouchArea {
+            clicked => { root.chip-row-clicked(i); }
+        }
         if e.state == 1: Rectangle {
             x: 0px;
             y: 8px;
@@ -154,7 +159,7 @@ export component TrayFlyout inherits Window {
             font-size: 13px;
             overflow: elide;
         }
-        if e.state != 0: Rectangle {
+        if e.action-label != "": Rectangle {
             x: parent.width - 66px;
             y: 10px;
             width: 56px;
@@ -162,15 +167,16 @@ export component TrayFlyout inherits Window {
             border-radius: Theme.button-radius;
             background: jta.pressed ? Theme.accent.darker(0.2) : jta.has-hover ? Theme.accent.brighter(0.15) : Theme.accent;
             Text {
-                text: "Join";
+                text: e.action-label;
                 color: #ffffff;
                 font-size: 12px;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+                overflow: elide;
             }
             jta := TouchArea {
-                clicked => { root.meet-join(i); }
+                clicked => { root.chip-row-button(i); }
             }
         }
     }

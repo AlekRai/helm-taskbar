@@ -1,0 +1,53 @@
+# What Helm reads before starting the plugin. See taskbar\docs\plugins.md for every key.
+id = "hello"
+command = "helm-hello.exe"
+name = "Hello"
+version = "0.1.0"
+description = "Example plugin: a badge per instance, a bar chip with a flyout, settings, a menu entry, events and a command."
+instances = "multi"
+default_group = "personal"
+
+# Created the first time Helm sees the plugin.
+[[default_instance]]
+id = "hello1"
+name = "Hello"
+settings = { greeting = "Hello, world" }
+
+# Plugin-wide settings (Settings > Services > the plugin's page).
+[[settings]]
+title = "Bar chip"
+
+[[settings.fields]]
+key = "chip"
+label = "Show the chip on the bar"
+help = "Counts how often the instances were opened; click it for one row per instance."
+type = "toggle"
+default = true
+
+[[settings.fields]]
+key = "label"
+label = "Chip label"
+type = "text"
+default = "Hello"
+
+[[settings.fields]]
+key = "reset"
+label = "Reset the counters"
+type = "button"
+action = "reset"
+
+# Settings of each instance (on the instance's page).
+[[instance_fields]]
+key = "greeting"
+label = "Greeting"
+type = "text"
+default = "Hello, world"
+
+[[instance_fields]]
+key = "count"
+label = "Badge"
+help = "The number shown on the instance's bar button."
+type = "number"
+min = 0
+max = 99
+default = 0

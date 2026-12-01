@@ -227,6 +227,23 @@ export struct SvcItem {
     has-icon: bool,
 }
 
+// One run of text in a plugin chip; x and w are relative to the chip.
+export struct ChipSeg {
+    text: string,
+    color: color,
+    has-color: bool,
+    bold: bool,
+    x: length,
+    w: length,
+}
+
+// A plugin's text button in the services strip (e.g. the next meeting's countdown).
+export struct ChipItem {
+    segs: [ChipSeg],
+    w: length,
+    pos: length,
+}
+
 export component GroupIcon inherits Rectangle {
     in property <int> kind;
     in property <color> fg: Theme.text;
@@ -490,25 +507,20 @@ export component BarWindow inherits Window {
     callback svc-right-clicked(int);
     callback svc-signin-clicked(int);
     callback svc-hovered(int, bool);
-    // Strip of meeting chip + group buttons: each button's distance from the strip's right end, and the strip width.
+    // Strip of plugin chips + group buttons: each button's distance from the strip's right end, and the strip width.
     in property <[length]> svc-pos;
-    in property <length> meet-pos: 0px;
     in property <length> strip-w: 0px;
-    // Key -1 is the meeting chip, otherwise the group kind.
+    // Keys: the group kind for group buttons, 1000 + index for chips.
     callback strip-drag-moved(int, length);
     callback strip-dropped(int, length);
     pure function strip-right() -> length {
         return root.width - root.clock-reserve - (root.tray.length + (root.has-overflow ? 1 : 0)) * 28px;
     }
-    // Next (or current) calendar meeting, left of the service buttons; meet-w is 0 when there is none.
-    in property <string> meet-time;
-    in property <string> meet-title;
-    in property <color> meet-color: Theme.accent;
-    in property <length> meet-w: 0px;
-    in property <length> meet-time-w: 0px;
-    in property <length> meet-title-w: 0px;
-    callback meet-clicked();
-    callback meet-right-clicked();
+    // Plugin chips (text buttons such as a meeting countdown), left of or between the group buttons.
+    in property <[ChipItem]> chips;
+    callback chip-clicked(int);
+    callback chip-right-clicked(int);
+    callback chip-hovered(int, bool);
     callback clock-hovered(bool);
     // True when some tray icons live in the overflow flyout (a chevron button is shown).
     in property <bool> has-overflow: false;
@@ -581,51 +593,43 @@ export component BarWindow inherits Window {
         hovered(h) => { root.tray-hovered(i, h); }
     }
 
-    if root.meet-w > 0: Rectangle {
+    for c[ci] in root.chips: Rectangle {
         height: root.height;
-        width: root.meet-w;
-        x: root.mx(root.strip-right() - root.meet-pos - root.meet-w, root.meet-w);
-        z: meet-ta.dragging ? 10 : 0;
+        width: c.w;
+        x: root.mx(root.strip-right() - c.pos - c.w, c.w);
+        z: chip-ta.dragging ? 10 : 0;
         animate x { duration: Theme.anim; easing: ease-out; }
         Rectangle {
-            x: meet-ta.dx - 6px;
-            animate x { duration: meet-ta.dragging ? 0ms : Theme.anim; easing: ease-out; }
+            x: chip-ta.dx - 6px;
+            animate x { duration: chip-ta.dragging ? 0ms : Theme.anim; easing: ease-out; }
             y: 4px;
             width: parent.width + 6px;
             height: parent.height - 8px;
             border-radius: Theme.button-radius;
-            background: meet-ta.down && meet-ta.hover ? Theme.pressed : meet-ta.hover ? Theme.hover : root.clock-flip ? #ffffff02 : #ffffff01;
+            background: chip-ta.down && chip-ta.hover ? Theme.pressed : chip-ta.hover ? Theme.hover : root.clock-flip ? #ffffff02 : #ffffff01;
             animate background { duration: Theme.anim; easing: ease-out; }
         }
-        Text {
-            x: meet-ta.dx;
-            width: root.meet-time-w;
+        for s in c.segs: Text {
+            x: chip-ta.dx + s.x;
+            width: s.w;
             height: parent.height;
-            text: root.meet-time;
-            color: root.meet-color;
+            text: s.text;
+            color: s.has-color ? s.color : Theme.text;
             font-size: 13px;
-            font-weight: 700;
-            horizontal-alignment: right;
+            font-weight: s.bold ? 700 : 400;
+            horizontal-alignment: s.bold ? right : left;
             vertical-alignment: center;
-        }
-        Text {
-            x: meet-ta.dx + root.meet-time-w + 8px;
-            width: root.meet-title-w;
-            height: parent.height;
-            text: root.meet-title;
-            color: Theme.text;
-            font-size: 13px;
             overflow: elide;
-            vertical-alignment: center;
         }
-        meet-ta := StripTouch {
+        chip-ta := StripTouch {
             side-left: root.side-left;
-            pos: root.meet-pos;
+            pos: c.pos;
             strip-w: root.strip-w;
-            activated => { root.meet-clicked(); }
-            right-clicked => { root.meet-right-clicked(); }
-            drag-moved(c) => { root.strip-drag-moved(-1, c); }
-            dropped(c) => { root.strip-dropped(-1, c); }
+            activated => { root.chip-clicked(ci); }
+            right-clicked => { root.chip-right-clicked(ci); }
+            hovered(h) => { root.chip-hovered(ci, h); }
+            drag-moved(d) => { root.strip-drag-moved(1000 + ci, d); }
+            dropped(d) => { root.strip-dropped(1000 + ci, d); }
         }
     }
 

@@ -33,7 +33,7 @@ pub(crate) struct StartProvider;
 
 pub(crate) fn is_protected(info: &AppInfo) -> bool {
     let name = file_name(&info.exe);
-    info.pid == unsafe { GetCurrentProcessId() } || name == "explorer.exe"
+    info.pid == unsafe { GetCurrentProcessId() } || name == "explorer.exe" || crate::plugins::owns_pid(info.pid)
 }
 
 impl MenuProvider for WindowProvider {

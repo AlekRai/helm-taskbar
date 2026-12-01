@@ -38,22 +38,68 @@ export struct MonRow {
     pins: [GridItem],
 }
 
-export struct SvcRow {
+// One row of a plugin "list" setting.
+export struct ListRow {
+    cells: [string],
+}
+
+// One plugin setting, as declared in its manifest (see helm-plugin-protocol FieldKind).
+// kind: title, toggle, number, decimal, text, url, choice, hours, file, list, button, info.
+export struct FieldRow {
+    key: string,
+    key2: string,
+    label: string,
+    help: string,
+    kind: string,
+    text: string,
+    placeholder: string,
+    on: bool,
+    num: int,
+    num2: int,
+    min: int,
+    max: int,
+    step: int,
+    options: [string],
+    current: int,
+    columns: [string],
+    col-file: [bool],
+    rows: [ListRow],
+}
+
+// An installed plugin.
+export struct PluginRow {
     id: string,
     name: string,
-    url: string,
-    group: int,
+    description: string,
+    version: string,
+    dir: string,
+    status: string,
+    error: string,
     enabled: bool,
-    flash: bool,
-    adapter: string,
+    running: bool,
     icon: image,
     has-icon: bool,
     letter: string,
+    settings-window: bool,
+    can-add: bool,
+    fields: [FieldRow],
 }
 
-export struct RdpRow {
+// A configured service: one instance of a plugin.
+export struct SvcRow {
+    id: string,
     name: string,
-    path: string,
+    plugin: string,
+    plugin-name: string,
+    // Index into the plugin list, -1 when the plugin is not installed.
+    plugin-index: int,
+    group: int,
+    enabled: bool,
+    flash: bool,
+    icon: image,
+    has-icon: bool,
+    letter: string,
+    fields: [FieldRow],
 }
 
 export struct NameRule {
@@ -75,9 +121,6 @@ export struct SvcOptsUi {
     max: int,
     panel: bool,
     widen: bool,
-    stale: int,
-    activity: bool,
-    threads: bool,
     poll: int,
     badge: int,
     sched-group: int,
@@ -88,9 +131,6 @@ export struct SvcOptsUi {
     dev: bool,
     signin: bool,
     signin-sound-name: string,
-    avail: bool,
-    avail-start: int,
-    avail-end: int,
 }
 
 export struct TrayApp {

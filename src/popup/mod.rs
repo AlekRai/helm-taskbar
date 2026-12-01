@@ -46,8 +46,10 @@ struct Track {
     fly_mon: Cell<isize>,
     // What the flyout lists: TRAY_KIND for overflow tray icons, else a service group index.
     fly_kind: Cell<i32>,
-    // Service whose unread mail list the flyout shows (when fly_kind is MAIL_KIND).
+    // Instance whose item list the flyout shows beside the service rows.
     mail_id: RefCell<String>,
+    // (plugin, chip id) whose rows the flyout lists (when fly_kind is CHIP_KIND).
+    chip: RefCell<(String, String)>,
     quick_mon: Cell<isize>,
     keep_fly: Cell<bool>,
 }
@@ -64,7 +66,7 @@ thread_local! {
 
 const MENU_WIDTH: f32 = 220.0;
 const TRAY_KIND: i32 = -1;
-const MEET_KIND: i32 = -2;
+const CHIP_KIND: i32 = -2;
 const CAL_HEIGHT_FULL: f32 = 420.0;
 
 // Calendar plus its 1px divider; zero when the calendar is turned off.
@@ -111,10 +113,8 @@ pub(crate) fn init_popups() {
     fly.on_clicked(|i, b| crate::tray::on_flyout_clicked(TRACK.with(|t| t.fly_mon.get()), i as usize, b));
     fly.on_hovered(fly_hovered);
     fly.on_svc_clicked(|i| svc_row_clicked(i as usize));
-    fly.on_meet_join(|i| {
-        close_popups();
-        crate::services::meeting_join(i as usize);
-    });
+    fly.on_chip_row_clicked(|i| chip_row_action(i as usize, "click"));
+    fly.on_chip_row_button(|i| chip_row_action(i as usize, "button"));
     fly.on_svc_hovered(svc_row_hovered);
     fly.on_mail_clicked(|i| mail_row_clicked(i as usize));
     fly.on_svc_middle(|i| svc_row_middle(i as usize));

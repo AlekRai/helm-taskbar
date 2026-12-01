@@ -253,6 +253,13 @@ pub(super) fn grant_app_container_access() {
 // Gives keyboard focus to a window even though another process owns the foreground.
 pub(crate) unsafe fn force_foreground(hwnd: HWND) {
     unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            log(&format!("activation: invalid foreground target {hwnd:?}"));
+            return;
+        }
+        if GetForegroundWindow() == hwnd || SetForegroundWindow(hwnd).as_bool() {
+            return;
+        }
         let fg = GetForegroundWindow();
         if let Ok(s) = FindWindowW(w!("Windows.UI.Core.CoreWindow"), w!("Search"))
             && s == fg {
@@ -277,6 +284,9 @@ pub(crate) unsafe fn force_foreground(hwnd: HWND) {
         }
         if GetForegroundWindow() != hwnd {
             SwitchToThisWindow(hwnd, true);
+        }
+        if GetForegroundWindow() != hwnd {
+            log(&format!("activation: could not foreground {hwnd:?}; foreground={:?}", GetForegroundWindow()));
         }
     }
 }

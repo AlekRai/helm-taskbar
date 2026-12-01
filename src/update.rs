@@ -52,47 +52,191 @@ fn cargo() -> String {
         .map_or_else(|| "cargo".into(), |p| p.to_string_lossy().into_owned())
 }
 
+fn checkout(exe: &Path) -> Option<PathBuf> {
+    exe.ancestors().find(|d| d.join(".git").exists() && d.join("Cargo.toml").exists()).map(Path::to_path_buf)
+}
+
+fn release(exe: &Path) -> bool {
+    exe.parent().and_then(Path::file_name).is_some_and(|n| n == "release")
+}
+
+// The bundled plugins: git submodules in plugins\<id>, each its own cargo project sharing plugins\target.
+struct Bundled {
+    dir: PathBuf,
+    exe: PathBuf,
+}
+
+fn bundled(repo: &Path, release: bool) -> Vec<Bundled> {
+    let root = repo.join("plugins");
+    let Ok(rd) = std::fs::read_dir(&root) else { return Vec::new() };
+    let mut out: Vec<Bundled> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|d| d.file_name().is_some_and(|n| !n.to_string_lossy().starts_with(['_', '.']) && n != "target"))
+        .filter(|d| d.join("Cargo.toml").is_file())
+        .filter_map(|dir| {
+            let text = std::fs::read_to_string(dir.join("plugin.toml")).ok()?;
+            let command = helm_plugin_protocol::Manifest::parse(&text).ok()?.command();
+            let exe = root.join("target").join(if release { "release" } else { "debug" }).join(command);
+            Some(Bundled { dir, exe })
+        })
+        .collect();
+    out.sort_by(|a, b| a.dir.cmp(&b.dir));
+    out
+}
+
+fn build_plugin(p: &Bundled, release: bool) -> Result<(), String> {
+    let mut args = vec!["build"];
+    if release {
+        args.push("--release");
+    }
+    // Run from the plugin folder so cargo picks up plugins\.cargo\config.toml (the shared target folder).
+    run(&p.dir, &cargo(), &args).map(|_| ())
+}
+
+// Checks out submodules that are not there yet (a checkout updated by a build from before plugins
+// were submodules); leaves initialised ones alone so local plugin work is kept.
+fn init_submodules(repo: &Path) -> Result<bool, String> {
+    if !repo.join(".gitmodules").is_file() {
+        return Ok(false);
+    }
+    let missing: Vec<String> = run(repo, "git", &["submodule", "status"])?
+        .lines()
+        .filter_map(|l| l.strip_prefix('-'))
+        .filter_map(|l| l.split_whitespace().nth(1).map(str::to_string))
+        .collect();
+    if missing.is_empty() {
+        return Ok(false);
+    }
+    let mut args = vec!["submodule", "update", "--init", "--quiet", "--"];
+    args.extend(missing.iter().map(String::as_str));
+    run(repo, "git", &args)?;
+    Ok(true)
+}
+
+// At startup: a checkout without its plugins (fresh clone, or just updated from a build that had the
+// services built in) gets them fetched and built in the background, then they start as usual.
+pub(crate) fn ensure_plugins() {
+    let Some(exe) = std::env::current_exe().ok() else { return };
+    let Some(repo) = checkout(&exe) else { return };
+    let release = release(&exe);
+    std::thread::spawn(move || {
+        if BUSY.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let mut changed = match init_submodules(&repo) {
+            Ok(c) => c,
+            Err(e) => {
+                log(&format!("plugins: could not fetch the bundled plugins: {e}"));
+                false
+            }
+        };
+        for p in bundled(&repo, release).iter().filter(|p| !p.exe.is_file()) {
+            log(&format!("plugins: building {}", p.dir.display()));
+            match build_plugin(p, release) {
+                Ok(()) => changed = true,
+                Err(e) => log(&format!("plugins: could not build {}: {e}", p.dir.display())),
+            }
+        }
+        BUSY.store(false, Ordering::SeqCst);
+        if changed {
+            let _ = slint::invoke_from_event_loop(crate::plugins::rescan);
+        }
+    });
+}
+
+// Runs `f` on the UI thread and waits for it.
+fn on_ui(f: impl FnOnce() + Send + 'static) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    if slint::invoke_from_event_loop(move || {
+        f();
+        let _ = tx.send(());
+    })
+    .is_ok()
+    {
+        let _ = rx.recv_timeout(std::time::Duration::from_secs(10));
+    }
+}
+
 // Returns the commit that is now running or about to be, and whether a new build was started.
 fn update() -> Result<(String, bool), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let repo = exe
-        .ancestors()
-        .find(|d| d.join(".git").exists() && d.join("Cargo.toml").exists())
-        .ok_or("This build does not run from its git checkout")?
-        .to_path_buf();
+    let repo = checkout(&exe).ok_or("This build does not run from its git checkout")?;
+    let release = release(&exe);
 
     status("Checking for updates...".into());
     run(&repo, "git", &["fetch", "--quiet"])?;
+    let status_of = |repo: &Path| -> Result<String, String> {
+        if repo.join(".gitmodules").is_file() { run(repo, "git", &["submodule", "status"]) } else { Ok(String::new()) }
+    };
+    let before = status_of(&repo)?;
     if run(&repo, "git", &["rev-list", "--count", "HEAD..@{u}"])? != "0" {
         run(&repo, "git", &["merge", "--ff-only", "--quiet", "@{u}"])?;
     }
+    if repo.join(".gitmodules").is_file() {
+        run(&repo, "git", &["submodule", "sync", "--quiet"])?;
+        run(&repo, "git", &["submodule", "update", "--init", "--quiet"])?;
+    }
+    let after = status_of(&repo)?;
     let head = run(&repo, "git", &["rev-parse", "HEAD"])?;
-    if head == BUILT_COMMIT {
+    let plugins = bundled(&repo, release);
+    // The plugins build against sdk\ in this checkout, so a new taskbar commit rebuilds them too.
+    let stale = head != BUILT_COMMIT || before != after || plugins.iter().any(|p| !p.exe.is_file());
+    if !stale {
         return Ok((head, false));
+    }
+
+    if !plugins.is_empty() {
+        status(format!("Building plugins for {}...", short(&head)));
+        // A running plugin's exe is locked; they stay stopped until the restart.
+        on_ui(|| crate::plugins::pause(true));
+        for p in &plugins {
+            if let Err(e) = build_plugin(p, release) {
+                on_ui(|| crate::plugins::pause(false));
+                let name = p.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                return Err(format!("Building plugin {name} failed: {e}"));
+            }
+        }
+    }
+    if head == BUILT_COMMIT {
+        restart(&exe, &repo)?;
+        return Ok((head, true));
     }
 
     status(format!("Building {}...", short(&head)));
     // A running exe cannot be overwritten, but it can be renamed out of the way.
     let old = exe.with_extension("old.exe");
     let _ = std::fs::remove_file(&old);
-    std::fs::rename(&exe, &old).map_err(|e| format!("could not move the running exe: {e}"))?;
+    if let Err(e) = std::fs::rename(&exe, &old) {
+        on_ui(|| crate::plugins::pause(false));
+        return Err(format!("could not move the running exe: {e}"));
+    }
     let mut args = vec!["build", "--workspace"];
-    if exe.parent().and_then(Path::file_name).is_some_and(|n| n == "release") {
+    if release {
         args.push("--release");
     }
     let built = run(&repo, &cargo(), &args);
     if built.is_err() || !exe.exists() {
         let _ = std::fs::remove_file(&exe);
         let _ = std::fs::rename(&old, &exe);
+        on_ui(|| crate::plugins::pause(false));
         return Err(format!("Build failed: {}", built.err().unwrap_or_else(|| "no exe was produced".into())));
     }
-    Command::new(&exe)
+    restart(&exe, &repo)?;
+    Ok((head, true))
+}
+
+fn restart(exe: &Path, repo: &Path) -> Result<(), String> {
+    Command::new(exe)
         .arg("--after")
         .arg(std::process::id().to_string())
-        .current_dir(&repo)
+        .current_dir(repo)
         .spawn()
-        .map_err(|e| format!("could not start the new build: {e}"))?;
-    Ok((head, true))
+        .map(|_| ())
+        .map_err(|e| {
+            on_ui(|| crate::plugins::pause(false));
+            format!("could not start the new build: {e}")
+        })
 }
 
 // The Update button: works in the background and reports through the Settings window.

@@ -13,6 +13,18 @@ pub(super) fn pick_sound(owner: Option<HWND>) -> Option<PathBuf> {
     pick_file_with(owner, false, "", "Sounds (*.wav;*.mp3;*.m4a;*.wma)\0*.wav;*.mp3;*.m4a;*.wma\0All files\0*.*\0\0", "wav\0")
 }
 
+// Open dialog for a plugin "file" setting; `filters` are "Name|*.a;*.b".
+pub(super) fn pick_plugin_file(owner: Option<HWND>, filters: &[String], current: &str) -> Option<PathBuf> {
+    let mut f = String::new();
+    for s in filters {
+        let (name, pat) = s.split_once('|').unwrap_or((s.as_str(), s.as_str()));
+        f.push_str(&format!("{name} ({pat})\0{pat}\0"));
+    }
+    f.push_str("All files\0*.*\0\0");
+    let current = if std::path::Path::new(current).is_file() { current } else { "" };
+    pick_file_with(owner, false, current, &f, "\0")
+}
+
 fn pick_file_with(owner: Option<HWND>, save: bool, default_name: &str, filter: &str, default_ext: &str) -> Option<PathBuf> {
     use windows::Win32::UI::Controls::Dialogs::*;
     let mut buf = [0u16; 520];

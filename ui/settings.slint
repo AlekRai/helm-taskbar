@@ -2,9 +2,9 @@ import { ScrollView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Button, CheckBox, LineEdit, SpinBox, ResetBtn, SectionTitle, Caption, Segmented, Opt } from "settings_widgets.slint";
 import { LabelPreview, StartPreview, ClockPreview, TimePreview, RadiusPreview, SpeedPreview, ColorsPreview, IconGrid, ColorPicker } from "settings_previews.slint";
-import { ColorRow, PresetItem, GridItem, RuleRow, MonRow, TrayApp, SvcRow, SvcOptsUi, RdpRow, NameRule } from "settings_types.slint";
+import { ColorRow, PresetItem, GridItem, RuleRow, MonRow, TrayApp, SvcRow, SvcOptsUi, PluginRow, FieldRow, ListRow, NameRule } from "settings_types.slint";
 import { ServicesTab } from "settings_services.slint";
-export { ColorRow, PresetItem, GridItem, RuleRow, MonRow, TrayApp, SvcRow, SvcOptsUi, RdpRow, NameRule } from "settings_types.slint";
+export { ColorRow, PresetItem, GridItem, RuleRow, MonRow, TrayApp, SvcRow, SvcOptsUi, PluginRow, FieldRow, ListRow, NameRule } from "settings_types.slint";
 
 export component SettingsWindow inherits Window {
     title: "Helm Settings";
@@ -60,16 +60,14 @@ export component SettingsWindow inherits Window {
     in property <bool> update-busy;
     callback update();
     in property <[SvcRow]> svc-rows;
-    in property <[RdpRow]> rdp-rows;
-    callback rdp-edit(int, string, string);
-    callback rdp-add();
-    callback rdp-remove(int);
+    in property <[PluginRow]> svc-plugins;
+    callback svc-field(string, string, string, int, int, string);
+    callback svc-plugin(string, string);
     in-out property <SvcOptsUi> svc-opts;
     callback svc-row-bool(int, string, bool);
     callback svc-row-text(int, string, string);
     callback svc-row-group(int, int);
     callback svc-row-remove(int);
-    callback svc-add(string, string, int);
     callback svc-opt-bool(string, bool);
     callback svc-opt-int(string, int);
     callback svc-opt-day(int, bool);
@@ -124,6 +122,7 @@ export component SettingsWindow inherits Window {
 
     in-out property <int> tab: 0;
     in-out property <int> svc-page: -1;
+    in-out property <int> svc-plugin-page: -1;
 
     VerticalLayout {
         spacing: 0px;
@@ -783,17 +782,16 @@ export component SettingsWindow inherits Window {
         if root.tab == 8: ServicesTab {
             vertical-stretch: 1;
             page <=> root.svc-page;
+            plugin-page <=> root.svc-plugin-page;
             rows: root.svc-rows;
-            rdp-rows: root.rdp-rows;
-            rdp-edit(i, k, v) => { root.rdp-edit(i, k, v); }
-            rdp-add() => { root.rdp-add(); }
-            rdp-remove(i) => { root.rdp-remove(i); }
+            plugins: root.svc-plugins;
+            field(s, k, op, r, c, v) => { root.svc-field(s, k, op, r, c, v); }
+            plugin(id, op) => { root.svc-plugin(id, op); }
             so <=> root.svc-opts;
             row-bool(i, k, v) => { root.svc-row-bool(i, k, v); }
             row-text(i, k, v) => { root.svc-row-text(i, k, v); }
             row-group(i, g) => { root.svc-row-group(i, g); }
             row-remove(i) => { root.svc-row-remove(i); }
-            add(n, u, g) => { root.svc-add(n, u, g); }
             opt-bool(k, v) => { root.svc-opt-bool(k, v); }
             opt-int(k, v) => { root.svc-opt-int(k, v); }
             opt-day(d, v) => { root.svc-opt-day(d, v); }

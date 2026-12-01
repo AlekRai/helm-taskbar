@@ -185,10 +185,7 @@ fn open_source() {
     hide_preview();
     unsafe {
         if IsWindow(Some(src)).as_bool() {
-            if IsIconic(src).as_bool() {
-                restore_window(src);
-            }
-            let _ = SetForegroundWindow(src);
+            crate::actions::restore_app_window(src);
         }
     }
 }

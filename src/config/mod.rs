@@ -146,18 +146,78 @@ impl UiCfg {
     }
 }
 
-// A Remote Desktop connect script listed in its group's flyout.
+// One service instance: the plugin that runs it, where it shows on the bar, and its own settings.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub(crate) struct ServiceCfg {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) plugin: String,
+    // "personal" or "work": which bar group the service belongs to.
+    pub(crate) group: String,
+    pub(crate) enabled: bool,
+    // Flash the bar button when this service gets something new.
+    pub(crate) flash: bool,
+    // The plugin's per-instance settings (its manifest's instance_fields).
+    pub(crate) settings: toml::Table,
+    // Before plugins every service was a web page: these move into `plugin` and `settings` on load.
+    #[serde(skip_serializing)]
+    pub(super) url: Option<String>,
+    #[serde(skip_serializing)]
+    pub(super) profile: Option<String>,
+    #[serde(skip_serializing)]
+    pub(super) adapter: Option<String>,
+}
+
+impl Default for ServiceCfg {
+    fn default() -> Self {
+        ServiceCfg {
+            id: String::new(),
+            name: String::new(),
+            plugin: String::new(),
+            group: "personal".into(),
+            enabled: true,
+            flash: true,
+            settings: toml::Table::new(),
+            url: None,
+            profile: None,
+            adapter: None,
+        }
+    }
+}
+
+// A Remote Desktop connect script (only read from old configs; now the rdp plugin's "scripts").
 #[derive(Serialize, Deserialize, Clone, PartialEq, Default)]
 pub(crate) struct RdpScript {
     pub(crate) name: String,
     pub(crate) path: String,
 }
 
-// Options for the built-in web services (see the Services settings tab).
+// Old configs saved the bar order as numbers: -1 = meeting chip, 0/1 = group.
+fn bar_order_compat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Key {
+        Old(i64),
+        New(String),
+    }
+    let keys = Vec::<Key>::deserialize(d)?;
+    Ok(keys
+        .into_iter()
+        .map(|k| match k {
+            Key::New(s) => s,
+            Key::Old(-1) => "chip:outlook/meeting".into(),
+            Key::Old(1) => "group:work".into(),
+            Key::Old(_) => "group:personal".into(),
+        })
+        .collect())
+}
+
+// Options shared by every service plugin (see the Services settings tab).
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 pub(crate) struct SvcOpts {
-    // Flash a service (and its new mails) when mail arrives.
+    // Flash a service (and its new items) when something new arrives.
     pub(crate) flash: bool,
     // Play the Windows notification sound when new mail arrives.
     pub(crate) sound: bool,
@@ -166,28 +226,18 @@ pub(crate) struct SvcOpts {
     // Sound when a service's session expires (sign-in needed); the custom file, else the alert sound above.
     pub(crate) signin_alert: bool,
     pub(crate) signin_sound_file: String,
-    // Seconds after a service starts during which already-present mails don't count as new.
+    // Seconds after a service starts during which already-present items don't count as new.
     pub(crate) flash_settle_s: u32,
-    // A mail list ignores hover for this long after opening.
+    // An item list ignores hover for this long after opening.
     pub(crate) hover_guard_ms: u32,
-    // Clicking a service lists its unread mails instead of opening it.
+    // Clicking a service lists its unread items instead of opening it.
     pub(crate) mail_list: bool,
     pub(crate) mail_preview: bool,
     pub(crate) mail_max: u32,
-    // Clicking a mail shows it in the panel next to the list instead of the full window.
+    // Clicking an item shows it in the panel next to the list instead of the full window.
     pub(crate) open_in_panel: bool,
     pub(crate) panel_widen: bool,
-    // Messenger: ignore reaction-only unreads older than this many hours (0 = never ignore).
-    pub(crate) stale_hours: u32,
-    // Teams: count the Activity badge as well as Chat.
-    pub(crate) teams_activity: bool,
-    // Teams: keep the hidden page on Followed threads and list its threads.
-    pub(crate) teams_threads: bool,
-    // Teams: hold the Available status (no idle detection) on the schedule days from avail_start to avail_end.
-    pub(crate) teams_available: bool,
-    pub(crate) avail_start: u32,
-    pub(crate) avail_end: u32,
-    // Seconds between mail list reads (Outlook, Messenger, Teams).
+    // Seconds between unread checks (passed to plugins as poll_ms).
     pub(crate) poll_s: u32,
     // Largest count a badge shows before turning into "N+".
     pub(crate) badge_max: u32,
@@ -197,17 +247,38 @@ pub(crate) struct SvcOpts {
     pub(crate) sched_days: u32,
     pub(crate) sched_start: u32,
     pub(crate) sched_end: u32,
-    // Software rendering, shared renderers and trimmed hidden pages; applies at next start.
+    // Lighter plugins (software rendering, shared renderers, trimmed hidden pages); applies at next start.
     pub(crate) low_memory: bool,
-    // DevTools port and adapter logging; applies at next start.
+    // DevTools ports and plugin logging; applies at next start.
     pub(crate) dev: bool,
-    // Remote Desktop connect scripts (.ps1 run with PowerShell, .rdp opened with mstsc); none = no Remote Desktop.
-    pub(crate) rdp_scripts: Vec<RdpScript>,
-    // Group the Remote Desktop launcher lives in, and whether it shows at all.
-    pub(crate) rdp_group: String,
-    pub(crate) rdp_enabled: bool,
-    // Left-to-right order of the bar's service strip: -1 = meeting chip, 0/1 = group kind.
-    pub(crate) bar_order: Vec<i32>,
+    // Left-to-right order of the bar's service strip: "group:<key>" or "chip:<plugin>/<chip>".
+    #[serde(deserialize_with = "bar_order_compat")]
+    pub(crate) bar_order: Vec<String>,
+    // Plugin ids that are installed but not started.
+    pub(crate) disabled_plugins: Vec<String>,
+    // Extra folders searched for plugins (each holds one folder per plugin).
+    pub(crate) plugin_dirs: Vec<String>,
+    // Plugins seen before: a newly installed plugin adds its default instances once.
+    pub(crate) known_plugins: Vec<String>,
+    // Options that moved into plugins; read from old configs and dropped on save.
+    #[serde(skip_serializing)]
+    pub(super) stale_hours: Option<u32>,
+    #[serde(skip_serializing)]
+    pub(super) teams_activity: Option<bool>,
+    #[serde(skip_serializing)]
+    pub(super) teams_threads: Option<bool>,
+    #[serde(skip_serializing)]
+    pub(super) teams_available: Option<bool>,
+    #[serde(skip_serializing)]
+    pub(super) avail_start: Option<u32>,
+    #[serde(skip_serializing)]
+    pub(super) avail_end: Option<u32>,
+    #[serde(skip_serializing)]
+    pub(super) rdp_scripts: Option<Vec<RdpScript>>,
+    #[serde(skip_serializing)]
+    pub(super) rdp_group: Option<String>,
+    #[serde(skip_serializing)]
+    pub(super) rdp_enabled: Option<bool>,
 }
 
 impl Default for SvcOpts {
@@ -225,12 +296,6 @@ impl Default for SvcOpts {
             mail_max: 20,
             open_in_panel: true,
             panel_widen: true,
-            stale_hours: 24,
-            teams_activity: true,
-            teams_threads: true,
-            teams_available: true,
-            avail_start: 6,
-            avail_end: 15,
             poll_s: 3,
             badge_max: 9,
             sched_group: "work".into(),
@@ -239,14 +304,22 @@ impl Default for SvcOpts {
             sched_end: 17,
             low_memory: true,
             dev: false,
-            rdp_scripts: Vec::new(),
-            rdp_group: "work".into(),
-            rdp_enabled: true,
             bar_order: Vec::new(),
+            disabled_plugins: Vec::new(),
+            plugin_dirs: Vec::new(),
+            known_plugins: Vec::new(),
+            stale_hours: None,
+            teams_activity: None,
+            teams_threads: None,
+            teams_available: None,
+            avail_start: None,
+            avail_end: None,
+            rdp_scripts: None,
+            rdp_group: None,
+            rdp_enabled: None,
         }
     }
 }
-
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub(crate) struct MonitorCfg {
@@ -326,9 +399,12 @@ struct Config {
     // Rename rules for the window titles shown on the bar, applied in order.
     #[serde(default)]
     title_rules: Vec<TitleRule>,
-    // Built-in web services; unset means the defaults (see webservices::default_services).
+    // Service instances; unset means each installed plugin's default instances.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    services: Option<Vec<webservices::ServiceCfg>>,
+    services: Option<Vec<ServiceCfg>>,
+    // Plugin-wide settings, keyed by plugin id (each plugin's manifest `settings`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    plugins: std::collections::BTreeMap<String, toml::Table>,
 }
 
 struct Store {
@@ -388,12 +464,33 @@ fn write_cfg(cfg: &Config) -> Option<SystemTime> {
     stamp_of(&path)
 }
 
+// Keeps the file from before its first upgrade so an older Helm build can still be restored.
+fn backup_before_upgrade(path: &std::path::Path) {
+    let backup = path.with_file_name("config.pre-plugins.toml");
+    if !backup.exists()
+        && let Err(e) = std::fs::copy(path, &backup)
+    {
+        log(&format!("config: could not back up {}: {e}", path.display()));
+    }
+}
+
+fn upgrade_and_write(cfg: &mut Config, path: &std::path::Path, stamp: Option<SystemTime>) -> Option<SystemTime> {
+    if !upgrade(cfg) {
+        return stamp;
+    }
+    backup_before_upgrade(path);
+    write_cfg(cfg)
+}
+
 fn load_cfg(primary: &str) -> Store {
     let path = config_file();
     if let Some(p) = &path
         && let Ok(text) = std::fs::read_to_string(p) {
             match toml::from_str::<Config>(&text) {
-                Ok(cfg) => return Store::new(cfg, stamp_of(p)),
+                Ok(mut cfg) => {
+                    let stamp = upgrade_and_write(&mut cfg, p, stamp_of(p));
+                    return Store::new(cfg, stamp);
+                }
                 // Keep running with the in-memory defaults if the user's file has a syntax error.
                 Err(e) => {
                     log(&format!("config: {} is invalid, using defaults: {e}", p.display()));
@@ -435,7 +532,8 @@ pub(crate) fn reload_if_changed() -> bool {
         return false;
     }
     let Ok(text) = std::fs::read_to_string(&path) else { return false };
-    let Ok(cfg) = toml::from_str::<Config>(&text) else { return false };
+    let Ok(mut cfg) = toml::from_str::<Config>(&text) else { return false };
+    let now = upgrade_and_write(&mut cfg, &path, now);
     with_store(|st| {
         st.cfg = cfg;
         st.stamp = now;

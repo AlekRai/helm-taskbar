@@ -1,0 +1,4 @@
+# Every plugin builds into one shared target folder (plugins\target).
+[build]
+target-dir = "target"
+
