@@ -7,7 +7,9 @@
 //! any custom `window.chrome.webview.postMessage('kind|body')` handled by [`WebAdapter::on_message`].
 
 mod engine;
+mod mic;
 
+pub use mic::{mic_field, microphones};
 pub use engine::{host, instance, navigate, open, open_url, run_script, running, shell_open};
 pub use helm_plugin_sdk as sdk;
 
