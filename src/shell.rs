@@ -147,8 +147,9 @@ unsafe fn create_bar(monitor: isize, rect: RECT) {
         ui.on_tray_clicked(move |i, b| on_tray_clicked(monitor, i as usize, b));
         ui.on_tray_hovered(move |i, on| crate::popup::tray_hovered(monitor, i, on));
         ui.on_overflow_clicked(move || crate::popup::toggle_tray_flyout(monitor));
-        ui.on_svc_clicked(move |i| crate::popup::toggle_services_flyout(monitor, i as usize));
-        ui.on_svc_right_clicked(move |k| crate::services::group_right_clicked(monitor, k as usize));
+        ui.on_svc_clicked(move |k| crate::services::svc_clicked(monitor, k as usize));
+        ui.on_svc_right_clicked(move |k| crate::services::svc_right_clicked(monitor, k as usize));
+        ui.on_svc_middle_clicked(|k| crate::services::svc_middle_clicked(k as usize));
         ui.on_svc_signin_clicked(|k| crate::services::signin_clicked(k as usize));
         ui.on_clock_hovered(move |on| crate::popup::clock_hovered(monitor, on));
         ui.on_chip_clicked(move |i| crate::services::chip_clicked(monitor, i as usize));

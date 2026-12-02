@@ -11,7 +11,11 @@ thread_local! {
 }
 
 fn group_index(group: &str) -> i32 {
-    (group == "work") as i32
+    match group {
+        "personal" => 0,
+        "work" => 1,
+        _ => 2,
+    }
 }
 
 fn sched_index(group: &str) -> i32 {
@@ -319,7 +323,11 @@ fn wire_svc_rows(ui: &SettingsWindow) {
     });
     let w = ui.as_weak();
     ui.on_svc_row_group(move |i, g| {
-        let group = if g == 1 { "work" } else { "personal" };
+        let group = match g {
+            1 => "work",
+            2 => "none",
+            _ => "personal",
+        };
         edit_services(|l| {
             if let Some(c) = l.get_mut(i as usize) {
                 c.group = group.into();

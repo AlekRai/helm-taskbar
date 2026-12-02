@@ -344,16 +344,23 @@ component StripTouch inherits Rectangle {
     in property <length> strip-w;
     callback activated();
     callback right-clicked();
+    callback middle-clicked();
     callback hovered(bool);
     callback drag-moved(length);
     callback dropped(length);
     out property <bool> dragging: false;
+    // The button's right-end distance from the strip's right end, as it follows the mouse (clamped to the strip).
+    property <length> start-pos: 0px;
+    // Window-space press point: the button itself moves when the order changes, so its own coordinates can't be used.
+    property <length> press-abs: 0px;
+    // Pointer's window x, sampled only on pointer events so a reorder moving the touch area can't skew it.
+    property <length> mouse-abs: 0px;
+    property <length> drag-pos: max(0px, min(root.strip-w - root.width, root.start-pos - (root.side-left ? -1 : 1) * (root.mouse-abs - root.press-abs)));
     out property <bool> hover: ta.has-hover;
     out property <bool> down: ta.pressed;
-    out property <length> dx: root.dragging ? (root.side-left ? -1 : 1) * root.udx : 0px;
+    out property <length> dx: root.dragging ? (root.side-left ? -1 : 1) * (root.pos - root.drag-pos) : 0px;
     property <bool> suppress: false;
-    property <length> udx: max(root.pos - (root.strip-w - root.width), min(root.pos, (root.side-left ? -1 : 1) * (ta.mouse-x - ta.pressed-x)));
-    property <length> center: root.pos + root.width / 2 - root.udx;
+    property <length> center: root.drag-pos + root.width / 2;
 
     ta := TouchArea {
         changed has-hover => { root.hovered(self.has-hover); }
@@ -361,7 +368,8 @@ component StripTouch inherits Rectangle {
             if (!root.suppress) { root.activated(); }
         }
         moved => {
-            if (self.pressed && !root.dragging && abs(self.mouse-x - self.pressed-x) > 6px) {
+            root.mouse-abs = self.absolute-position.x + self.mouse-x;
+            if (self.pressed && !root.dragging && abs(root.mouse-abs - root.press-abs) > 6px) {
                 root.dragging = true;
                 root.suppress = true;
             }
@@ -372,10 +380,16 @@ component StripTouch inherits Rectangle {
         pointer-event(e) => {
             if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
                 root.suppress = false;
+                root.start-pos = root.pos;
+                root.press-abs = ta.absolute-position.x + ta.mouse-x;
+                root.mouse-abs = root.press-abs;
             }
             if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.dragging) {
                 root.dropped(root.center);
                 root.dragging = false;
+            }
+            if (e.button == PointerEventButton.middle && e.kind == PointerEventKind.up) {
+                root.middle-clicked();
             }
             if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
                 root.right-clicked();
@@ -391,15 +405,18 @@ component SvcButton inherits Rectangle {
     in property <length> strip-w;
     callback clicked();
     callback right-clicked();
+    callback middle-clicked();
     callback signin-clicked();
     callback hovered(bool);
     callback drag-moved(length);
     callback dropped(length);
+    out property <bool> dragging: ta.dragging;
     width: 34px;
     z: ta.dragging ? 10 : 0;
 
     Rectangle {
         x: ta.dx;
+
         animate x { duration: ta.dragging ? 0ms : Theme.anim; easing: ease-out; }
         y: 4px;
         height: parent.height - 8px;
@@ -412,7 +429,14 @@ component SvcButton inherits Rectangle {
             background: Theme.accent;
             opacity: root.item.flashing ? 0.15 + 0.35 * (0.5 + 0.5 * Math.sin(animation-tick() / 1.2s * 360deg)) : 0;
         }
-        GroupIcon {
+        if root.item.has-icon: Image {
+            source: root.item.icon;
+            width: 18px;
+            height: 18px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+        if !root.item.has-icon: GroupIcon {
             kind: root.item.kind;
             x: (parent.width - self.width) / 2 - 2px;
             y: (parent.height - self.height) / 2;
@@ -437,6 +461,7 @@ component SvcButton inherits Rectangle {
         strip-w: root.strip-w;
         activated => { root.clicked(); }
         right-clicked => { root.right-clicked(); }
+        middle-clicked => { root.middle-clicked(); }
         hovered(h) => { root.hovered(h); }
         drag-moved(c) => { root.drag-moved(c); }
         dropped(c) => { root.dropped(c); }
@@ -505,6 +530,7 @@ export component BarWindow inherits Window {
     in property <[SvcItem]> svc;
     callback svc-clicked(int);
     callback svc-right-clicked(int);
+    callback svc-middle-clicked(int);
     callback svc-signin-clicked(int);
     callback svc-hovered(int, bool);
     // Strip of plugin chips + group buttons: each button's distance from the strip's right end, and the strip width.
@@ -598,7 +624,7 @@ export component BarWindow inherits Window {
         width: c.w;
         x: root.mx(root.strip-right() - c.pos - c.w, c.w);
         z: chip-ta.dragging ? 10 : 0;
-        animate x { duration: Theme.anim; easing: ease-out; }
+        animate x { duration: chip-ta.dragging ? 0ms : Theme.anim; easing: ease-out; }
         Rectangle {
             x: chip-ta.dx - 6px;
             animate x { duration: chip-ta.dragging ? 0ms : Theme.anim; easing: ease-out; }
@@ -633,16 +659,17 @@ export component BarWindow inherits Window {
         }
     }
 
-    for s[i] in root.svc: SvcButton {
+    for s[i] in root.svc: btn := SvcButton {
         item: s;
         height: root.height;
         x: root.mx(root.strip-right() - root.svc-pos[i] - 34px, 34px);
-        animate x { duration: Theme.anim; easing: ease-out; }
+        animate x { duration: btn.dragging ? 0ms : Theme.anim; easing: ease-out; }
         side-left: root.side-left;
         pos: root.svc-pos[i];
         strip-w: root.strip-w;
-        clicked => { root.svc-clicked(i); }
+        clicked => { root.svc-clicked(s.kind); }
         right-clicked => { root.svc-right-clicked(s.kind); }
+        middle-clicked => { root.svc-middle-clicked(s.kind); }
         signin-clicked => { root.svc-signin-clicked(s.kind); }
         hovered(h) => { root.svc-hovered(s.kind, h); }
         drag-moved(c) => { root.strip-drag-moved(s.kind, c); }

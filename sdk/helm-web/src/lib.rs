@@ -117,6 +117,7 @@ impl Plugin for WebPlugin {
     fn open(&mut self, p: OpenParams) {
         match p.target {
             Some(t) => engine::open_url(&p.instance, &t),
+            None if p.toggle => engine::toggle(&p.instance),
             None => engine::open(&p.instance),
         }
     }

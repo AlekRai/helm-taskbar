@@ -208,7 +208,7 @@ pub(crate) fn svc_row_clicked(index: usize) {
     let mails = if list { crate::services::mail_rows(&id, scale) } else { Vec::new() };
     if mails.is_empty() {
         close_popups();
-        crate::services::open(&id);
+        crate::services::open_toggle(&id);
         return;
     }
     show_mail_list(id, index, mails, scale);
@@ -225,7 +225,7 @@ pub(crate) fn svc_row_middle(index: usize) {
     let id = crate::services::members(kind as usize, scale).get(index).map(|r| r.1.clone());
     close_popups();
     if let Some(id) = id {
-        crate::services::open(&id);
+        crate::services::open_toggle(&id);
     }
 }
 

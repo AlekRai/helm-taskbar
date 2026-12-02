@@ -278,7 +278,7 @@ export component ServicesTab inherits Rectangle {
                             x: 14px;
                             y: 80px;
                             width: parent.width - 28px;
-                            text: (r.group == 1 ? "Work" : "Personal") + " - " + r.plugin-name + (r.enabled ? "" : " - off");
+                            text: (r.group == 1 ? "Work" : r.group == 2 ? "Bar" : "Personal") + " - " + r.plugin-name + (r.enabled ? "" : " - off");
                             color: Theme.text-dim;
                             font-size: 12px;
                             overflow: elide;
@@ -443,7 +443,7 @@ export component ServicesTab inherits Rectangle {
                     Segmented {
                         min-width: 0px;
                         pad: 12px;
-                        options: ["Personal", "Work"];
+                        options: ["Personal", "Work", "None"];
                         current: s.group;
                         selected(g) => { root.row-group(root.page, g); }
                     }

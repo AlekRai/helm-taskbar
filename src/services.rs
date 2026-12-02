@@ -29,6 +29,16 @@ fn sync_wanted() {
 
 // Called every tick: a scheduled group's instances stop outside its hours and start again in them.
 pub(crate) fn schedule() {
+    let key = load_svc().sched_group.clone();
+    let vis = group_visible(&key);
+    let kept = HELD.with(|h| h.get());
+    if kept && !vis {
+        // The last window closed after the day ended: clock out now so plugins wind down.
+        HELD.with(|h| h.set(false));
+        clock_out();
+    } else {
+        HELD.with(|h| h.set(vis && group_window_open(&key)));
+    }
     sync_wanted();
 }
 
@@ -60,11 +70,23 @@ pub(crate) fn group_visible(key: &str) -> bool {
     if day_in == today() {
         return true;
     }
+    if CLOCK_OUT_TIMER.with(|t| t.running()) {
+        return true;
+    }
     let t = unsafe { GetLocalTime() };
     let (from, to) = (o.sched_start, o.sched_end);
     let hour = t.wHour as u32;
     let in_hours = if from <= to { (from..to).contains(&hour) } else { hour >= from || hour < to };
-    o.sched_days >> t.wDayOfWeek & 1 == 1 && in_hours
+    (o.sched_days >> t.wDayOfWeek & 1 == 1 && in_hours) || group_window_open(key)
+}
+
+// A service of the group has its window on screen: the end of the day doesn't close it under the user.
+fn group_window_open(key: &str) -> bool {
+    load_services().iter().any(|c| {
+        c.enabled
+            && c.group == key
+            && (!plugins::popup_rects_of(&c.id).is_empty() || !plugins::popup_rects_of(&c.plugin).is_empty())
+    })
 }
 
 fn today() -> u32 {
@@ -98,6 +120,8 @@ fn set_clock_state(s: (u32, u32)) {
 thread_local! {
     static CLOCK: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
     static CLOCK_OUT_TIMER: slint::Timer = slint::Timer::default();
+    // The group was visible while a window was open.
+    static HELD: Cell<bool> = const { Cell::new(false) };
 }
 
 // Clock in: the scheduled group shows for the rest of the day.
@@ -275,10 +299,21 @@ fn row_item(kind: usize, s: &Shown, scale: f32) -> SvcItem {
     it
 }
 
-// One button per visible group that has at least one shown instance.
-pub(crate) fn groups() -> Vec<SvcItem> {
+// Kinds from here up are services in no group: one bar button each (kind - UNGROUPED_BASE indexes them).
+const UNGROUPED_BASE: usize = 100;
+
+fn ungrouped(all: &[Shown]) -> Vec<&Shown> {
+    all.iter().filter(|s| !GROUPS.iter().any(|(k, _)| *k == s.cfg.group) && group_visible(&s.cfg.group)).collect()
+}
+
+fn ungrouped_at(all: &[Shown], kind: usize) -> Option<&Shown> {
+    ungrouped(all).get(kind.checked_sub(UNGROUPED_BASE)?).copied()
+}
+
+// One button per visible group that has at least one shown instance, then one per ungrouped service.
+pub(crate) fn groups(scale: f32) -> Vec<SvcItem> {
     let all = shown();
-    GROUPS
+    let mut out: Vec<SvcItem> = GROUPS
         .iter()
         .enumerate()
         .filter_map(|(k, (key, name))| {
@@ -288,7 +323,36 @@ pub(crate) fn groups() -> Vec<SvcItem> {
             let rows = in_group(&all, k);
             (!rows.is_empty()).then(|| group_item(name, k, &rows))
         })
-        .collect()
+        .collect();
+    out.extend(ungrouped(&all).into_iter().enumerate().map(|(i, s)| row_item(UNGROUPED_BASE + i, s, scale)));
+    out
+}
+
+// Click on a bar button: a group opens its flyout, an ungrouped service opens itself.
+pub(crate) fn svc_clicked(monitor: isize, kind: usize) {
+    if kind < UNGROUPED_BASE {
+        crate::popup::toggle_services_flyout(monitor, kind);
+    } else if let Some(id) = ungrouped_at(&shown(), kind).map(|s| s.cfg.id.clone()) {
+        crate::popup::close_popups();
+        open_toggle(&id);
+    }
+}
+
+// Middle click on an ungrouped service's button: opens its window.
+pub(crate) fn svc_middle_clicked(kind: usize) {
+    if let Some(id) = ungrouped_at(&shown(), kind).map(|s| s.cfg.id.clone()) {
+        crate::popup::close_popups();
+        open_toggle(&id);
+    }
+}
+
+// Right click on a bar button: a group's clock menu, or the service's own menu.
+pub(crate) fn svc_right_clicked(monitor: isize, kind: usize) {
+    if kind < UNGROUPED_BASE {
+        group_right_clicked(monitor, kind);
+    } else if let Some(id) = ungrouped_at(&shown(), kind).map(|s| s.cfg.id.clone()) {
+        service_right_clicked(monitor, id);
+    }
 }
 
 // (row for the flyout, instance id) for each instance in a group.
@@ -335,6 +399,9 @@ thread_local! {
 }
 
 fn group_key(kind: usize) -> String {
+    if kind >= UNGROUPED_BASE {
+        return ungrouped_at(&shown(), kind).map_or_else(String::new, |s| format!("svc:{}", s.cfg.id));
+    }
     format!("group:{}", GROUPS.get(kind).map_or("", |g| g.0))
 }
 
@@ -416,7 +483,7 @@ fn set_chips(ui: &BarWindow, chips: Vec<(Vec<ChipSeg>, f32, f32)>) {
 
 // Fills a bar's groups and chips (none when this bar doesn't show services) and returns the width they take.
 pub(crate) fn sync_bar(ui: &BarWindow, on: bool) -> f32 {
-    let items = if on { groups() } else { Vec::new() };
+    let items = if on { groups(ui.window().scale_factor()) } else { Vec::new() };
     let chips = if on { visible_chips() } else { Vec::new() };
     let laid: Vec<(Vec<ChipSeg>, f32)> = chips.iter().map(|c| chip_layout(&c.chip)).collect();
     let mut present: Vec<(String, f32)> = chips.iter().zip(&laid).map(|(c, l)| (c.key(), l.1)).collect();
@@ -455,7 +522,7 @@ fn strip_key(key: i32) -> Option<String> {
     if key >= 1000 {
         CHIP_KEYS.with(|k| k.borrow().get((key - 1000) as usize).map(|(p, id)| format!("chip:{p}/{id}")))
     } else {
-        usize::try_from(key).ok().filter(|k| *k < GROUPS.len()).map(group_key)
+        usize::try_from(key).ok().filter(|k| *k < GROUPS.len() || *k >= UNGROUPED_BASE).map(group_key)
     }
 }
 
@@ -463,20 +530,22 @@ fn strip_key(key: i32) -> Option<String> {
 pub(crate) fn strip_drag_moved(monitor: isize, key: i32, center: f32) {
     let Some(key) = strip_key(key) else { return };
     let layout = STRIP.with(|s| s.borrow().clone());
+    // Insert where the dragged button's centre falls among the other buttons, so unequal widths can't flip-flop.
+    let others: Vec<&(String, f32)> = layout.iter().rev().filter(|p| p.0 != key).collect();
     let mut acc = 0.0;
-    let mut centers: Vec<(&str, f32)> = Vec::new();
-    for (k, w) in layout.iter().rev() {
-        centers.push((k, acc + w / 2.0));
+    let mut slot = 0;
+    for (_, w) in &others {
+        if acc + w / 2.0 < center {
+            slot += 1;
+        }
         acc += w;
     }
-    let Some(&(target, _)) = centers.iter().min_by(|a, b| (a.1 - center).abs().total_cmp(&(b.1 - center).abs())) else { return };
-    let mut list: Vec<String> = layout.iter().map(|p| p.0.clone()).collect();
-    let (Some(f), Some(t)) = (list.iter().position(|k| *k == key), list.iter().position(|k| k == target)) else { return };
-    if f == t {
+    let mut list: Vec<String> = others.iter().map(|p| p.0.clone()).collect();
+    list.reverse();
+    list.insert(others.len() - slot, key.clone());
+    if list == layout.iter().map(|p| p.0.clone()).collect::<Vec<_>>() && STRIP_DRAG.with(|d| d.borrow().is_none()) {
         return;
     }
-    let k = list.remove(f);
-    list.insert(t, k);
     STRIP_DRAG.with(|d| *d.borrow_mut() = Some(list));
     crate::tasks::push_ui(monitor);
 }
@@ -568,6 +637,11 @@ pub(crate) fn open(id: &str) {
     plugins::open(id, None);
 }
 
+// Open from a bar or flyout click: a window already on screen is hidden instead.
+pub(crate) fn open_toggle(id: &str) {
+    plugins::open_toggle(id);
+}
+
 pub(crate) fn open_item(id: &str, key: &str) {
     plugins::item_action(id, key, hp::ItemActionKind::Open, None);
 }
@@ -586,7 +660,8 @@ pub(crate) fn mark_read(id: &str, key: &str) {
 // Group button !: opens every instance of the group that needs signing in again.
 pub(crate) fn signin_clicked(kind: usize) {
     let all = shown();
-    for s in in_group(&all, kind).into_iter().filter(|s| s.status.signin) {
+    let rows = if kind >= UNGROUPED_BASE { ungrouped_at(&all, kind).into_iter().collect() } else { in_group(&all, kind) };
+    for s in rows.into_iter().filter(|s| s.status.signin) {
         plugins::open(&s.cfg.id, None);
     }
 }
@@ -728,6 +803,9 @@ fn describe(s: &Shown) -> String {
 
 // Tooltip for a bar group button: one line per instance.
 pub(crate) fn group_tip(kind: usize) -> String {
+    if kind >= UNGROUPED_BASE {
+        return ungrouped_at(&shown(), kind).map(describe).unwrap_or_default();
+    }
     let Some((_, name)) = GROUPS.get(kind) else { return String::new() };
     let all = shown();
     let lines: Vec<String> = in_group(&all, kind).into_iter().map(describe).collect();

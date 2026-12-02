@@ -136,6 +136,9 @@ pub struct OpenParams {
     pub instance: String,
     #[serde(default)]
     pub target: Option<String>,
+    // A taskbar click: hide the window if it's already showing instead of raising it.
+    #[serde(default)]
+    pub toggle: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]

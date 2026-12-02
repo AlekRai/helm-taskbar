@@ -92,6 +92,7 @@ impl Plugin {
     // Runs while it has instances to run (or always, for plugins without instances).
     fn wanted(&self, disabled: &[String]) -> bool {
         !self.removed
+            && !HELD.with(|h| h.borrow().contains(self.id()))
             && !disabled.iter().any(|d| d == self.id())
             && (!self.desired.is_empty() || self.found.manifest.instances == hp::InstanceMode::None)
     }
@@ -105,6 +106,23 @@ thread_local! {
     static PLUGINS: RefCell<Vec<Plugin>> = const { RefCell::new(Vec::new()) };
     static FOUND: RefCell<Option<Vec<Found>>> = const { RefCell::new(None) };
     static STARTED: Cell<bool> = const { Cell::new(false) };
+    // Plugins kept stopped while their exe is rebuilt.
+    static HELD: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+// Keeps one plugin stopped (so its exe can be rebuilt) or lets it run again.
+pub(crate) fn hold(id: &str, on: bool) {
+    HELD.with(|h| {
+        if on {
+            h.borrow_mut().insert(id.to_string());
+        } else {
+            h.borrow_mut().remove(id);
+        }
+    });
+}
+
+pub(crate) fn is_stopped(id: &str) -> bool {
+    with_plugin(id, |pl| pl.proc.is_none()).unwrap_or(true)
 }
 
 fn with_plugin<R>(id: &str, f: impl FnOnce(&mut Plugin) -> R) -> Option<R> {
@@ -762,7 +780,12 @@ fn send_instance(instance: &str, method: &str, params: impl serde::Serialize) ->
 }
 
 pub(crate) fn open(instance: &str, target: Option<String>) -> bool {
-    send_instance(instance, methods::INSTANCE_OPEN, hp::OpenParams { instance: instance.into(), target })
+    send_instance(instance, methods::INSTANCE_OPEN, hp::OpenParams { instance: instance.into(), target, toggle: false })
+}
+
+// A taskbar click: the plugin hides its window if it is already showing.
+pub(crate) fn open_toggle(instance: &str) -> bool {
+    send_instance(instance, methods::INSTANCE_OPEN, hp::OpenParams { instance: instance.into(), target: None, toggle: true })
 }
 
 pub(crate) fn item_action(instance: &str, key: &str, action: hp::ItemActionKind, rect: Option<hp::Rect>) -> bool {

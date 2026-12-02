@@ -13,7 +13,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, CreateCoreWebView2ControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler, ExecuteScriptCompletedHandler, FaviconChangedEventHandler, GetFaviconCompletedHandler,
-    NewWindowRequestedEventHandler, PermissionRequestedEventHandler, WebMessageReceivedEventHandler, take_pwstr,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler, WebMessageReceivedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
@@ -269,8 +269,8 @@ unsafe fn create_window(title: &str, show: bool, panel: bool) -> Option<HWND> {
             style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
+            1600,
             1200,
-            800,
             None,
             None,
             Some(hinst.into()),
@@ -278,6 +278,9 @@ unsafe fn create_window(title: &str, show: bool, panel: bool) -> Option<HWND> {
         )
         .ok()?;
         if show {
+            if !panel {
+                center_on_cursor_monitor(hwnd);
+            }
             // The process's first ShowWindow call obeys STARTUPINFO, so a hidden launch would hide this one.
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = ShowWindow(hwnd, SW_SHOW);
@@ -408,7 +411,10 @@ fn attach(id: &str, hwnd: HWND, controller: ICoreWebView2Controller) {
                 return Ok(());
             }
             let host = host_of(&uri);
-            if is_auth(&host) {
+            if unwrap_redirect(&uri) != uri {
+                args.SetHandled(true)?;
+                shell_open(&unwrap_redirect(&uri));
+            } else if is_auth_uri(&uri) {
                 args.SetHandled(true)?;
                 if let Some(web) = sender {
                     let u = wide(&uri);
@@ -421,6 +427,39 @@ fn attach(id: &str, hwnd: HWND, controller: ICoreWebView2Controller) {
             Ok(())
         }));
         let _ = web.add_NewWindowRequested(&popups, &mut token);
+
+        // Clicked links that leave the service in the same view also go to the default browser.
+        let own = site(&url);
+        let own_host = host_of(&url);
+        let navs = NavigationStartingEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut user = windows::core::BOOL::default();
+            args.IsUserInitiated(&mut user)?;
+            if !user.as_bool() {
+                return Ok(());
+            }
+            let mut uri = PWSTR::null();
+            args.Uri(&mut uri)?;
+            let uri = take_pwstr(uri);
+            if !(uri.starts_with("http://") || uri.starts_with("https://")) {
+                return Ok(());
+            }
+            let host = host_of(&uri);
+            if unwrap_redirect(&uri) != uri {
+                args.SetCancel(true)?;
+                shell_open(&unwrap_redirect(&uri));
+                return Ok(());
+            }
+            if is_auth_uri(&uri) {
+                return Ok(());
+            }
+            if (site(&uri) != own && !is_microsoft(&host)) || (strict && host != own_host) {
+                args.SetCancel(true)?;
+                shell_open(&unwrap_redirect(&uri));
+            }
+            Ok(())
+        }));
+        let _ = web.add_NavigationStarting(&navs, &mut token);
 
         let msg_id = id.to_string();
         let messages = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
@@ -519,17 +558,54 @@ pub(crate) fn config_changed(c: &ConfigChanged) {
     }
 }
 
+// Centers a hidden window on the monitor under the cursor, shrinking it to fit that monitor's work area.
+unsafe fn center_on_cursor_monitor(hwnd: HWND) {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+    unsafe {
+        let mut p = POINT::default();
+        let mut r = RECT::default();
+        if GetCursorPos(&mut p).is_err() || GetWindowRect(hwnd, &mut r).is_err() {
+            return;
+        }
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
+            return;
+        }
+        let a = mi.rcWork;
+        let w = (r.right - r.left).min(a.right - a.left);
+        let h = (r.bottom - r.top).min(a.bottom - a.top);
+        let _ = SetWindowPos(hwnd, None, a.left + (a.right - a.left - w) / 2, a.top + (a.bottom - a.top - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
 // Shows an instance's window, bringing it to the front.
 pub fn open(id: &str) {
     switch_hidden_mode(id, true);
     let Some(hwnd) = with_svc(id, |v| v.hwnd) else { return };
     unsafe {
+        if !IsWindowVisible(hwnd).as_bool() {
+            center_on_cursor_monitor(hwnd);
+        }
         let _ = ShowWindow(hwnd, SW_SHOW);
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_RESTORE);
         }
         let _ = SetForegroundWindow(hwnd);
     }
+}
+
+// A taskbar click: hides the window when it is on screen, else shows it.
+pub fn toggle(id: &str) {
+    if let Some(hwnd) = with_svc(id, |v| v.hwnd) {
+        unsafe {
+            if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+                return;
+            }
+        }
+    }
+    open(id);
 }
 
 // Shows an instance's window at `url` (e.g. one mail); the adapter may handle the url itself.
@@ -871,9 +947,11 @@ fn set_window_icon(hwnd: HWND, png: &[u8]) {
 
 // Gmail wraps mail links as google.com/url?q=<target>; opens the target itself.
 fn unwrap_redirect(uri: &str) -> String {
-    if host_of(uri).ends_with("google.com")
-        && uri.contains("/url?")
-        && let Some(q) = uri.split(['?', '&']).find_map(|p| p.strip_prefix("q=").or_else(|| p.strip_prefix("url=")))
+    let host = host_of(uri);
+    let google = host.ends_with("google.com") && uri.contains("/url?");
+    let facebook = host.ends_with("facebook.com") && uri.contains("/l.php?");
+    if (google || facebook)
+        && let Some(q) = uri.split(['?', '&']).find_map(|p| p.strip_prefix("q=").or_else(|| p.strip_prefix("url=")).or_else(|| p.strip_prefix("u=")))
     {
         let mut out = Vec::new();
         let b = q.as_bytes();
@@ -916,6 +994,18 @@ fn host_in(host: &str, list: &[&str]) -> bool {
 
 fn is_auth(host: &str) -> bool {
     host_in(host, &["accounts.google.com", "login.microsoftonline.com", "login.live.com", "facebook.com"])
+}
+
+// Facebook pages (stories, posts) open in the browser; only its sign-in flow stays in the view.
+fn is_auth_uri(uri: &str) -> bool {
+    let host = host_of(uri);
+    if !host_in(&host, &["facebook.com"]) {
+        return is_auth(&host);
+    }
+    let path = uri.split("://").nth(1).and_then(|r| r.find('/').map(|i| &r[i..])).unwrap_or("");
+    ["/checkpoint", "/recover", "/two_step", "/device", "/security"].iter().any(|p| path.starts_with(p))
+        || path.contains("/dialog/")
+        || path.contains("/login")
 }
 
 fn is_microsoft(host: &str) -> bool {
