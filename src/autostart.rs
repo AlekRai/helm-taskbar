@@ -127,6 +127,8 @@ pub(crate) fn run_watchdog(pid: u32) {
         }
         restore_native_taskbars();
         broadcast_taskbar_created_public();
+        // The dead process may have left SearchHost suspended.
+        crate::start::resume_search_host();
     }
 }
 
