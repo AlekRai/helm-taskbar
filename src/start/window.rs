@@ -84,6 +84,31 @@ fn locate(id: &str) {
     }
 }
 
+// Start menu app id for a running/pinned exe: matched by resolved path, else by app name.
+pub(crate) fn start_app_id(exe: &str) -> Option<String> {
+    if exe.is_empty() {
+        return None;
+    }
+    ensure_index();
+    let stem = file_stem(exe).to_lowercase();
+    INDEX.with(|i| {
+        let i = i.borrow();
+        let by_path = i.apps.iter().find(|a| locate_path(&a.id).is_some_and(|p| p.to_string_lossy().eq_ignore_ascii_case(exe)));
+        by_path.or_else(|| i.apps.iter().find(|a| a.name_lc == stem)).map(|a| a.id.clone())
+    })
+}
+
+pub(crate) fn toggle_start_pin(id: &str) {
+    let mut pins = load_start_pins();
+    match pins.iter().position(|p| p == id) {
+        Some(pos) => {
+            pins.remove(pos);
+        }
+        None => pins.push(id.to_string()),
+    }
+    save_start_pins(pins);
+}
+
 pub(crate) fn wire(ui: &StartPopup) {
     ui.on_can_locate(|id| locate_path(&id).is_some());
     ui.on_locate(|id| {

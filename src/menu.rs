@@ -77,10 +77,21 @@ impl MenuProvider for PinProvider {
         if pinnable {
             let l = if icon_only { "Show Label" } else { "Show Icon Only" };
             items.push(MenuItem { id: 2, label: l.into(), enabled: true });
+            if let Some(id) = crate::start::start_app_id(&info.exe) {
+                let on = load_start_pins().contains(&id);
+                let l = if on { "Unpin from Start" } else { "Pin to Start" };
+                items.push(MenuItem { id: 3, label: l.into(), enabled: true });
+            }
         }
         items
     }
     fn run(&self, id: usize, info: &AppInfo) {
+        if id == 3 {
+            if let Some(app) = crate::start::start_app_id(&info.exe) {
+                crate::start::toggle_start_pin(&app);
+            }
+            return;
+        }
         if id == 2 {
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
