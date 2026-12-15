@@ -62,6 +62,7 @@ fn release(exe: &Path) -> bool {
 
 // The bundled plugins: git submodules in plugins\<id>, each its own cargo project sharing plugins\target.
 struct Bundled {
+    id: String,
     dir: PathBuf,
     exe: PathBuf,
 }
@@ -76,9 +77,9 @@ fn bundled(repo: &Path, release: bool) -> Vec<Bundled> {
         .filter(|d| d.join("Cargo.toml").is_file())
         .filter_map(|dir| {
             let text = std::fs::read_to_string(dir.join("plugin.toml")).ok()?;
-            let command = helm_plugin_protocol::Manifest::parse(&text).ok()?.command();
-            let exe = root.join("target").join(if release { "release" } else { "debug" }).join(command);
-            Some(Bundled { dir, exe })
+            let manifest = helm_plugin_protocol::Manifest::parse(&text).ok()?;
+            let exe = root.join("target").join(if release { "release" } else { "debug" }).join(manifest.command());
+            Some(Bundled { id: manifest.id.clone(), dir, exe })
         })
         .collect();
     out.sort_by(|a, b| a.dir.cmp(&b.dir));
@@ -190,17 +191,146 @@ pub(crate) fn ensure_plugins() {
     });
 }
 
+// Runs `f` on the UI thread and returns its result.
+fn on_ui_ret<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    slint::invoke_from_event_loop(move || {
+        let _ = tx.send(f());
+    })
+    .ok()?;
+    rx.recv_timeout(std::time::Duration::from_secs(10)).ok()
+}
+
 // Runs `f` on the UI thread and waits for it.
 fn on_ui(f: impl FnOnce() + Send + 'static) {
-    let (tx, rx) = std::sync::mpsc::channel();
-    if slint::invoke_from_event_loop(move || {
-        f();
-        let _ = tx.send(());
-    })
-    .is_ok()
-    {
-        let _ = rx.recv_timeout(std::time::Duration::from_secs(10));
+    on_ui_ret(f);
+}
+
+// ---------- plugin changes ----------
+
+// Written by scripts\update-plugin.ps1 to keep a plugin stopped while it builds it itself.
+fn hold_file(repo: &Path, id: &str) -> PathBuf {
+    repo.join("plugins").join("target").join(format!(".hold-{id}"))
+}
+
+// Newest change among a plugin's sources (not its build output).
+fn newest_source(dir: &Path) -> Option<std::time::SystemTime> {
+    let mut newest = None;
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Ok(t) = e.file_type() else { continue };
+            if t.is_dir() {
+                if name != "target" && name != ".git" {
+                    todo.push(e.path());
+                }
+            } else if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
+                newest = newest.max(Some(m));
+            }
+        }
     }
+    newest
+}
+
+static SEEN: std::sync::Mutex<Vec<(String, std::time::SystemTime)>> = std::sync::Mutex::new(Vec::new());
+
+// Whether a plugin's sources changed since it was last built here (or seen to have been).
+fn changed(p: &Bundled) -> Option<std::time::SystemTime> {
+    let src = newest_source(&p.dir)?;
+    let mut seen = SEEN.lock().ok()?;
+    let at = match seen.iter().position(|(id, _)| *id == p.id) {
+        Some(i) => i,
+        None => {
+            let built = std::fs::metadata(&p.exe).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            seen.push((p.id.clone(), built));
+            seen.len() - 1
+        }
+    };
+    (src > seen[at].1).then_some(src)
+}
+
+fn mark_built(p: &Bundled, src: std::time::SystemTime) {
+    if let Ok(mut seen) = SEEN.lock() {
+        seen.retain(|(id, _)| *id != p.id);
+        seen.push((p.id.clone(), src));
+    }
+}
+
+// Stops the plugin, rebuilds it and lets Helm pick up the new exe and plugin.toml.
+fn rebuild(p: &Bundled, release: bool) -> Result<(), String> {
+    let id = p.id.clone();
+    on_ui(move || crate::plugins::hold(&id, true));
+    let mut stopped = false;
+    for _ in 0..60 {
+        let id = p.id.clone();
+        if on_ui_ret(move || crate::plugins::is_stopped(&id)).unwrap_or(true) {
+            stopped = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    let result = if stopped { build_plugin(p, release) } else { Err("the plugin did not stop".into()) };
+    let id = p.id.clone();
+    on_ui(move || {
+        crate::plugins::hold(&id, false);
+        crate::plugins::rescan();
+    });
+    result
+}
+
+// Rebuilds the plugins whose sources changed; returns how many were rebuilt.
+fn rebuild_changed(repo: &Path, plugins: &[Bundled], release: bool) -> Result<usize, String> {
+    let mut n = 0;
+    for p in plugins {
+        if hold_file(repo, &p.id).exists() {
+            continue;
+        }
+        let Some(src) = changed(p) else { continue };
+        status(format!("Rebuilding plugin {}...", p.id));
+        log(&format!("plugins: {} changed, rebuilding", p.id));
+        mark_built(p, src);
+        rebuild(p, release).map_err(|e| format!("Building plugin {} failed: {e}", p.id))?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+// Watches the bundled plugins: edited sources rebuild and restart that plugin, and a hold file (see
+// scripts\update-plugin.ps1) keeps a plugin stopped while the script builds it.
+pub(crate) fn watch_plugins() {
+    let Some(exe) = std::env::current_exe().ok() else { return };
+    let Some(repo) = checkout(&exe) else { return };
+    let release = release(&exe);
+    std::thread::spawn(move || {
+        let mut held: Vec<String> = Vec::new();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let plugins = bundled(&repo, release);
+            let want: Vec<String> = plugins.iter().filter(|p| hold_file(&repo, &p.id).exists()).map(|p| p.id.clone()).collect();
+            if want != held {
+                let (add, drop): (Vec<_>, Vec<_>) =
+                    (want.iter().filter(|i| !held.contains(i)).cloned().collect(), held.iter().filter(|i| !want.contains(i)).cloned().collect());
+                let released = !drop.is_empty();
+                on_ui(move || {
+                    add.iter().for_each(|i| crate::plugins::hold(i, true));
+                    drop.iter().for_each(|i| crate::plugins::hold(i, false));
+                    if released {
+                        crate::plugins::rescan();
+                    }
+                });
+                held = want;
+            }
+            if BUSY.swap(true, Ordering::SeqCst) {
+                continue;
+            }
+            if let Err(e) = rebuild_changed(&repo, &plugins, release) {
+                log(&format!("plugins: {e}"));
+            }
+            BUSY.store(false, Ordering::SeqCst);
+        }
+    });
 }
 
 // Returns the commit that is now running or about to be, and whether a new build was started.
@@ -228,6 +358,10 @@ fn update() -> Result<(String, bool), String> {
     // The plugins build against sdk\ in this checkout, so a new taskbar commit rebuilds them too.
     let stale = head != BUILT_COMMIT || before != after || plugins.iter().any(|p| !p.exe.is_file());
     if !stale {
+        let n = rebuild_changed(&repo, &plugins, release)?;
+        if n > 0 {
+            status(format!("Rebuilt {n} changed plugin(s)"));
+        }
         return Ok((head, false));
     }
 

@@ -109,6 +109,7 @@ fn main() {
             // Heavy parts start only after the bars have painted.
             services::start();
             update::ensure_plugins();
+            update::watch_plugins();
             start::prewarm();
         }
     });

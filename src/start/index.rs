@@ -75,9 +75,12 @@ pub(crate) fn build_index() {
     });
 }
 
+pub(super) fn index_stale() -> bool {
+    INDEX.with(|i| i.borrow().built.is_none_or(|t| t.elapsed() > REINDEX_AFTER))
+}
+
 pub(super) fn ensure_index() {
-    let stale = INDEX.with(|i| i.borrow().built.is_none_or(|t| t.elapsed() > REINDEX_AFTER));
-    if stale {
+    if index_stale() {
         build_index();
     }
 }

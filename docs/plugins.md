@@ -63,8 +63,10 @@ added once (ids are remembered in `[svc] known_plugins`).
 - A plugin that exits is restarted after 1, 2, 4 … 60 s; one that ran for 60 s counts as healthy again.
 - All plugins run in a job object, so they die with Helm.
 - Closing stdin means Helm is gone: exit.
-- A rescan restarts a plugin only if its executable path, manifest or folder changed. After rebuilding, use *Restart*
-  on the plugin's page. Windows locks a running exe, so Cargo can't overwrite it: disable or restart the plugin.
+- A rescan restarts a plugin only if its executable path, manifest or folder changed. Windows locks a running exe, so
+  Cargo can't overwrite it. When Helm runs from its checkout it rebuilds and restarts a bundled plugin by itself when
+  its sources change; `scripts\update-plugin.ps1 <id>` does the same on demand (it makes Helm hold the plugin stopped
+  through `plugins\target\.hold-<id>`). Otherwise use *Restart* on the plugin's page after disabling it.
 
 ## plugin.toml
 

@@ -42,7 +42,7 @@ function panelBg(el) {
     s.textContent =
       hide +
       sel + '{position:fixed!important;left:0;top:0;width:100vw!important;height:100vh!important;' +
-      'z-index:99999;background:' + panelBg(target) + ';overflow:auto!important}';
+      'z-index:99999;background:' + panelBg(target) + ';overflow:' + (panelIsolate() ? 'hidden' : 'auto') + '!important}';
     document.head.appendChild(s);
   }, 300);
   // Mails wider than the panel ask the host to widen the window.

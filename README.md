@@ -69,7 +69,16 @@ target\release\helm.exe
 
 `build-plugins.ps1` builds every plugin in `plugins\` (`-Only teams,gmail` for some, `-DebugBuild`, `-Stage` to copy them beside `helm.exe`, `-Install` to copy them to `%APPDATA%\Helm\plugins`). Helm finds the plugins' build output in `plugins\target` by itself, and when it runs from its checkout it also fetches and builds missing plugins on startup (in the background; the services appear once built).
 
-A build that runs from its checkout can update itself: Settings > General > Update fetches the branch's upstream, fast-forwards, updates the plugin submodules, rebuilds the taskbar and plugins with `cargo` and restarts. It needs `git` and `cargo` on the machine and stops if the checkout cannot be fast-forwarded. An install from before plugins updates the same way: its settings and services are carried over to the plugins on the first start.
+A build that runs from its checkout can update itself: Settings > General > Update fetches the branch's upstream, fast-forwards, updates the plugin submodules, rebuilds the taskbar and plugins with `cargo` and restarts. When already current, it still rebuilds any plugin whose sources changed. It needs `git` and `cargo` on the machine and stops if the checkout cannot be fast-forwarded. An install from before plugins updates the same way: its settings and services are carried over to the plugins on the first start.
+
+While Helm runs from its checkout it also watches the bundled plugins: edit a plugin's sources (Rust, `plugin.toml`, `adapters\*.js`) and Helm stops, rebuilds and restarts just that plugin by itself. For development without clicking anything:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\update-plugin.ps1 messenger   # rebuild + restart a plugin and wait
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\update-helm.ps1               # rebuild Helm and start the new build
+```
+
+See [docs/ai.md](docs/ai.md) for the contributor/AI guide (what to run after which change); a Copilot custom agent for Helm is in `.github\agents\helm.agent.md`.
 
 For an isolated host integration check with a legacy config, run `.\scripts\test-plugins.ps1 -ConfigPath "$env:APPDATA\Helm\config.toml"`. It uses a temporary copy and browser profiles without replacing the running taskbar. See [plugin testing](docs/plugins.md#host-integration-smoke-test) for coverage and limitations.
 
@@ -96,6 +105,9 @@ cargo run -- --standalone
 | `src/plugins/` | plugin discovery, processes, message handling, and the registry of what plugins put on the bar |
 | `sdk/` | `helm-plugin-protocol` (wire types, `plugin.toml`), `helm-plugin-sdk` (Rust SDK), `helm-web` (WebView2 engine for web plugins) |
 | `scripts/build-plugins.ps1` | builds, stages or installs the plugins |
+| `scripts/update-plugin.ps1` | rebuilds plugins and restarts them in the running Helm |
+| `scripts/update-helm.ps1` | rebuilds Helm and starts the new build in place of the running one |
+| `docs/ai.md`, `.github/agents/helm.agent.md` | guide and custom Copilot agent for AI contributors |
 | `plugins/` | one git submodule per bundled plugin (`web`, `gmail`, `messenger`, `outlook`, `teams`, `rdp`, repos `AlekRai/helm-plugin-<id>`) and `_template` |
 | `src/config/` | `config.toml`, live reload, profiles |
 | `src/theme.rs` | pushes theme values to every Slint window |

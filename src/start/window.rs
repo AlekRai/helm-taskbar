@@ -158,18 +158,36 @@ pub(crate) fn wire(ui: &StartPopup) {
 
 // Prepares the launcher for a fresh open: empty search, current pins.
 pub(crate) fn reset(ui: &StartPopup) {
-    ensure_index();
     ui.set_ctx_open(false);
     ui.set_query("".into());
     ui.set_sel(0);
     set_pinned(ui);
     set_results(ui);
+    if index_stale() {
+        // Listing the apps blocks for up to half a second, so the launcher opens with what it has
+        // and catches up once its opening animation (popup::animate_in) is over.
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_secs_f32(0.14 * load_ui().anim_scale() + 0.06), move || {
+            ensure_index();
+            if let Some(ui) = weak.upgrade() {
+                set_pinned(&ui);
+                set_results(&ui);
+            }
+        });
+    }
 }
 
-// Builds the app index shortly after startup so the first open is instant.
+// Builds the app index and loads the pinned icons shortly after startup so the first open is instant.
 pub(crate) fn prewarm() {
     slint::Timer::single_shot(Duration::from_secs(3), || {
         ensure_index();
+        let pins = load_start_pins();
+        INDEX.with(|i| {
+            let mut i = i.borrow_mut();
+            for idx in pins.iter().filter_map(|p| i.apps.iter().position(|a| a.id == *p)).collect::<Vec<_>>() {
+                icon_of(&mut i, idx);
+            }
+        });
     });
 }
 
