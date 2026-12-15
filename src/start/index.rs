@@ -66,6 +66,14 @@ pub(crate) fn build_index() {
             apps.push(App { name_lc: name.to_lowercase(), name: name.to_string(), id: uri.to_string(), item: icon_src.clone() });
         }
     }
+    // Apps pinned by exe path that Windows doesn't list in the Start menu.
+    for pin in load_start_pins() {
+        if !apps.iter().any(|a| a.id == pin)
+            && let Some(app) = path_app(&pin)
+        {
+            apps.push(app);
+        }
+    }
     apps.sort_by(|a, b| a.name_lc.cmp(&b.name_lc));
     apps.dedup_by(|a, b| a.id == b.id);
     INDEX.with(|i| {
@@ -77,6 +85,16 @@ pub(crate) fn build_index() {
 
 pub(super) fn index_stale() -> bool {
     INDEX.with(|i| i.borrow().built.is_none_or(|t| t.elapsed() > REINDEX_AFTER))
+}
+
+pub(super) fn path_app(path: &str) -> Option<App> {
+    if !std::path::Path::new(path).is_file() {
+        return None;
+    }
+    let wide = to_wide(path);
+    let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None::<&IBindCtx>) }.ok()?;
+    let name = file_stem(path);
+    Some(App { name_lc: name.to_lowercase(), name, id: path.to_string(), item })
 }
 
 pub(super) fn ensure_index() {

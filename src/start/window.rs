@@ -91,11 +91,19 @@ pub(crate) fn start_app_id(exe: &str) -> Option<String> {
     }
     ensure_index();
     let stem = file_stem(exe).to_lowercase();
-    INDEX.with(|i| {
+    let found = INDEX.with(|i| {
         let i = i.borrow();
         let by_path = i.apps.iter().find(|a| locate_path(&a.id).is_some_and(|p| p.to_string_lossy().eq_ignore_ascii_case(exe)));
         by_path.or_else(|| i.apps.iter().find(|a| a.name_lc == stem)).map(|a| a.id.clone())
-    })
+    });
+    if found.is_some() {
+        return found;
+    }
+    // Not in the Start menu: pin the exe itself and add it to the index.
+    let app = path_app(exe)?;
+    let id = app.id.clone();
+    INDEX.with(|i| i.borrow_mut().apps.push(app));
+    Some(id)
 }
 
 pub(crate) fn toggle_start_pin(id: &str) {
