@@ -89,7 +89,9 @@ pub(crate) fn close_popups() {
             if (fg == start_hwnd.unwrap_or_default() || fg.0.is_null() || fg == search_window())
                 && IsWindow(Some(prev)).as_bool()
             {
-                let _ = SetForegroundWindow(prev);
+                // Not a plain SetForegroundWindow: the hook swallows Win, so after a Win-only open
+                // and close we never received input and Windows may refuse the hand-over.
+                crate::start::force_foreground(prev);
             }
         }
     }
