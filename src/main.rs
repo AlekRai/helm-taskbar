@@ -65,6 +65,7 @@ fn tick() {
     t("tick: services::schedule", crate::services::schedule);
     t("tick: plugins::tick", crate::plugins::tick);
     t("tick: services::track_mail", crate::services::track_mail);
+    t("tick: tasks::sync_services", crate::tasks::sync_services);
     t("tick: refresh_services_flyout", crate::popup::refresh_services_flyout);
     t("tick: settings::sync_open_window", crate::settings::sync_open_window);
     t("tick: refresh_all", refresh_all);

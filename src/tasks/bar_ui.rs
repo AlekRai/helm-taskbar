@@ -70,6 +70,17 @@ fn button_slots(
     (slots, centers, cursor)
 }
 
+// Called every tick: a bar whose service buttons changed is pushed at once, so a badge shows with its sound
+// instead of at the next window or clock change.
+pub(crate) fn sync_services() {
+    for m in bar_keys() {
+        let Some((ui, device)) = with_bar(m, |b| (b.ui.clone_strong(), b.device.clone())) else { continue };
+        if crate::services::bar_stale(&ui, monitor_cfg(&device).services_on(is_primary(m))) {
+            push_ui(m);
+        }
+    }
+}
+
 // Copies the bar's entries into its Slint model, updating rows in place so Slint can animate them.
 pub(crate) fn push_ui(monitor: isize) {
     let Some(info) = with_bar(monitor, |b| {

@@ -517,6 +517,15 @@ pub(crate) fn sync_bar(ui: &BarWindow, on: bool) -> f32 {
     acc
 }
 
+// Whether a bar's service buttons (counts, flash, sign-in mark) differ from what the plugins report now.
+pub(crate) fn bar_stale(ui: &BarWindow, on: bool) -> bool {
+    let items = if on { groups(ui.window().scale_factor()) } else { Vec::new() };
+    let current = ui.get_svc();
+    // Icons are left out: images don't compare equal reliably, and a new one comes with a status change.
+    let key = |it: &SvcItem| (it.name.clone(), it.kind, it.count, it.meeting, it.signin, it.flashing, it.has_icon);
+    current.row_count() != items.len() || items.iter().enumerate().any(|(i, it)| current.row_data(i).is_none_or(|r| key(&r) != key(it)))
+}
+
 // UI key of a strip button (group kind, or 1000 + chip index) to its saved-order key.
 fn strip_key(key: i32) -> Option<String> {
     if key >= 1000 {
