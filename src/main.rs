@@ -70,6 +70,18 @@ fn tick() {
     t("tick: refresh_all", refresh_all);
     prof::report();
 }
+// winit registers raw keyboard input, and Windows then skips our own low-level keyboard hook while
+// a Helm window has focus: Win pressed in the launcher reached the shell, which gave the foreground
+// to the hidden Search host, and the next open could not take keyboard focus.
+struct NoRawInput;
+
+impl slint::winit_030::CustomApplicationHandler for NoRawInput {
+    fn resumed(&mut self, event_loop: &slint::winit_030::winit::event_loop::ActiveEventLoop) -> slint::winit_030::EventResult {
+        event_loop.listen_device_events(slint::winit_030::winit::event_loop::DeviceEvents::Never);
+        slint::winit_030::EventResult::Propagate
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--watchdog") {
@@ -86,6 +98,9 @@ fn main() {
     util::install_crash_log();
     autostart::init();
     let mut watchdog = autostart::spawn_watchdog();
+    if let Err(e) = slint::BackendSelector::new().with_winit_custom_application_handler(NoRawInput).select() {
+        log(&format!("startup: could not select the winit backend: {e}"));
+    }
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         apply_to_state();
