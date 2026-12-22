@@ -369,20 +369,17 @@ pub(crate) fn install_win_key_hook() {
     // Heal a host left frozen by a previous crash, then freeze it again if it is hidden.
     resume_search_host();
     suspend_search_host();
-    let timer = slint::Timer::default();
-    // Off the UI thread: the thread walk takes tens of ms and would stutter bar animations.
-    timer.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(3), || {
-        static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        if BUSY.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        std::thread::spawn(|| {
+    // Off the UI thread: the thread walk takes tens of ms and would stutter bar animations. One thread
+    // that never exits: Windows removes a thread's hooks when it ends. Quick retries until the Start
+    // host exists, since Helm can start before Explorer.
+    std::thread::spawn(|| {
+        loop {
+            let hooked = !HOOKS.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+            std::thread::sleep(std::time::Duration::from_millis(if hooked { 3000 } else { 500 }));
             inject_win_key();
             suspend_search_host();
-            BUSY.store(false, Ordering::SeqCst);
-        });
+        }
     });
-    std::mem::forget(timer);
 
     // Windows skips the keyboard hook for some Win presses (seen while our launcher is focused),
     // so also watch the physical key state and toggle when the hook missed a press.
