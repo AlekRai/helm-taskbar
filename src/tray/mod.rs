@@ -3,12 +3,14 @@ use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 
 mod badges;
+mod cache;
 mod clicks;
 mod host;
 mod model;
 mod notify;
 
 pub(crate) use badges::*;
+pub(crate) use cache::*;
 pub(crate) use clicks::*;
 pub(crate) use host::*;
 pub(crate) use model::*;

@@ -115,6 +115,7 @@ pub(super) fn handle_notify(data: &[u8]) -> bool {
                 if let Some(i) = t.iter_mut().find(|i| matches(i))
                     && v <= 4 {
                         i.version = v;
+                        mark_dirty();
                     }
                 false
             }
@@ -122,6 +123,7 @@ pub(super) fn handle_notify(data: &[u8]) -> bool {
         }
     });
     if changed {
+        mark_dirty();
         let _ = slint::invoke_from_event_loop(push_tray);
     }
     true

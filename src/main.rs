@@ -61,6 +61,7 @@ fn tick() {
     if t("tick: prune_dead", prune_dead) {
         push_tray();
     }
+    save_cache();
     t("tick: forget_flashing_dead", forget_flashing_dead);
     t("tick: services::schedule", crate::services::schedule);
     t("tick: plugins::tick", crate::plugins::tick);

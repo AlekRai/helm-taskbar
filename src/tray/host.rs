@@ -79,6 +79,7 @@ pub(crate) fn init_tray() {
         }
         init_task_hook(hwnd, module);
         raise_tray();
+        restore_cache();
         // Apps re-add their icons when they see this, which sends them to us.
         broadcast_taskbar_created();
     }
