@@ -4,7 +4,34 @@ pub(super) fn owner_exe(hwnd: isize) -> String {
     unsafe {
         let mut pid = 0u32;
         GetWindowThreadProcessId(HWND(hwnd as *mut c_void), Some(&mut pid));
-        file_name(&exe_of(pid))
+        let name = file_name(&exe_of(pid));
+        if name.is_empty() { snapshot_exe(pid) } else { name }
+    }
+}
+
+// Exe name from the process list: works for processes we may not open (NVIDIA's icon belongs to a SYSTEM one).
+fn snapshot_exe(pid: u32) -> String {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    if pid == 0 {
+        return String::new();
+    }
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return String::new() };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut name = String::new();
+        let mut more = Process32FirstW(snap, &mut e).is_ok();
+        while more {
+            if e.th32ProcessID == pid {
+                let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+                name = String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase();
+                break;
+            }
+            more = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+        name
     }
 }
 
