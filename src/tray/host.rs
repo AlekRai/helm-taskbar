@@ -15,6 +15,11 @@ pub(crate) fn tray_hwnd() -> HWND {
     HWND(TRAY_HWND.with(|h| h.get()) as *mut c_void)
 }
 
+thread_local! {
+    // Explorer's tray as last seen by `raise_tray`; -1 until the first look.
+    static EXPLORER_TRAY: std::cell::Cell<isize> = const { std::cell::Cell::new(-1) };
+}
+
 // Explorer's own tray window, i.e. the Shell_TrayWnd that isn't ours.
 pub(crate) fn explorer_tray() -> Option<HWND> {
     let ours = tray_hwnd();
@@ -118,8 +123,16 @@ pub(crate) fn raise_tray() {
             };
             let _ = SetWindowPos(ours, Some(HWND_TOPMOST), x, y, w, h, flags);
         }
-        if let Some(e) = explorer_tray() {
+        let explorer = explorer_tray();
+        if let Some(e) = explorer {
             let _ = SetWindowPos(e, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        // Explorer's tray appeared after ours (Helm started first, or Explorer restarted): icons added
+        // meanwhile may have gone to it, so have apps add them again now that ours is on top.
+        let seen = explorer.map_or(0, |e| e.0 as isize);
+        let before = EXPLORER_TRAY.with(|c| c.replace(seen));
+        if seen != 0 && before != seen && before != -1 {
+            broadcast_taskbar_created();
         }
     }
 }
