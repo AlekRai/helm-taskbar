@@ -23,3 +23,7 @@ members = ["sdk/helm-plugin-protocol", "sdk/helm-plugin-sdk", "sdk/helm-web"]
 # Built and installed beside helm.exe by Helm itself (src/update.rs): Start menu hosts keep the loaded
 # DLL locked, so a workspace build could not replace it.
 exclude = ["winkey_hook", "plugins"]
+
+# Keeps target\debug small: the incremental cache grew past 12 GB.
+[profile.dev]
+incremental = false
