@@ -7,10 +7,12 @@ pub(crate) fn is_taskbar_window(hwnd: HWND) -> bool {
         if !IsWindowVisible(hwnd).as_bool() || is_ours(hwnd) {
             return false;
         }
-        if GetWindow(hwnd, GW_OWNER).map(|h| !h.0.is_null()).unwrap_or(false) {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        // Owned windows count only when they ask for a button (Explorer's Properties dialogs do).
+        let owned = GetWindow(hwnd, GW_OWNER).map(|h| !h.0.is_null()).unwrap_or(false);
+        if owned && ex & WS_EX_APPWINDOW.0 == 0 {
             return false;
         }
-        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
         if ex & WS_EX_TOOLWINDOW.0 != 0 {
             return false;
         }
