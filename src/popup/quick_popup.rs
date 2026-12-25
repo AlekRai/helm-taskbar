@@ -31,6 +31,34 @@ pub(crate) fn toggle_quick(monitor: isize) {
     start_dismiss();
 }
 
+// Opens the calendar alone, at the cursor, to pick a day after today; `f` gets it as YYYYMMDD.
+pub(crate) fn pick_date(monitor: isize, title: &str, f: fn(u32)) {
+    let Some((rect, scale)) = with_bar(monitor, |b| (b.rect, b.scale)) else { return };
+    close_popups();
+    let Some((ui, hwnd)) = POPUPS.with(|p| p.borrow().as_ref().map(|p| (p.quick.clone_strong(), p.quick_hwnd))) else {
+        return;
+    };
+    if hwnd.0.is_null() {
+        return;
+    }
+    TRACK.with(|t| {
+        t.open_mon.set(monitor);
+        t.quick_mon.set(monitor);
+    });
+    // The quick settings below the calendar stay outside the window.
+    ui.set_show_cal(true);
+    crate::calendar::start_pick(&ui, title, f);
+    let (w, h) = ((QUICK_WIDTH * scale).round() as i32, (CAL_HEIGHT_FULL * scale).round() as i32);
+    let mut cursor = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut cursor);
+    }
+    let x = (cursor.x - w / 2).clamp(rect.left + GAP, (rect.right - w - GAP).max(rect.left + GAP));
+    place(hwnd, x, rect.top - h - GAP, w, h, scale);
+    POPUPS.with(|p| p.borrow_mut().as_mut().map(|p| p.quick_open = true));
+    start_dismiss();
+}
+
 // Quick settings opens above the clock, which may be on either edge of the bar.
 pub(super) fn quick_x(monitor: isize, rect: RECT, w: i32) -> i32 {
     let device = with_bar(monitor, |b| b.device.clone()).unwrap_or_default();

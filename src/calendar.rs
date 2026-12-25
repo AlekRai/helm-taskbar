@@ -95,6 +95,20 @@ thread_local! {
         })
     };
     static ANIM: slint::Timer = slint::Timer::default();
+    // Set while the calendar is open to pick a day: gets the clicked day as YYYYMMDD.
+    static PICK: Cell<Option<fn(u32)>> = const { Cell::new(None) };
+}
+
+fn ymd(days: i32) -> u32 {
+    let (y, m, d) = civil_from_days(days);
+    y as u32 * 10000 + m * 100 + d
+}
+
+// "Jan 5" for a YYYYMMDD day.
+pub(crate) fn short_date(day: u32) -> String {
+    let (m, d) = (day / 100 % 100, day % 100);
+    let name = MONTHS_SHORT.get((m as usize).wrapping_sub(1)).copied().unwrap_or("?");
+    format!("{name} {d}")
 }
 
 fn title_month(cur: f64) -> (i32, u32) {
@@ -280,6 +294,14 @@ pub(crate) fn wire(ui: &QuickPopup) {
         animate();
     });
     ui.on_cal_day_clicked(|key| {
+        if let Some(f) = PICK.with(|p| p.get()) {
+            // Only days after today can be picked.
+            if key > today() {
+                crate::popup::close_popups();
+                f(ymd(key));
+            }
+            return;
+        }
         with_view(|v, ui| {
             v.selected = Some(key);
             render(v, ui, false);
@@ -322,6 +344,14 @@ pub(crate) fn reset(ui: &QuickPopup) {
     });
 }
 
+// Like `reset`, but a click on a day after today hands it to `f` instead of selecting it.
+pub(crate) fn start_pick(ui: &QuickPopup, title: &str, f: fn(u32)) {
+    reset(ui);
+    ui.set_cal_header(title.into());
+    PICK.with(|p| p.set(Some(f)));
+}
+
 pub(crate) fn stop() {
     ANIM.with(|t| t.stop());
+    PICK.with(|p| p.set(None));
 }

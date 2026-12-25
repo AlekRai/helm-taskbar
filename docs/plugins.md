@@ -176,7 +176,7 @@ anything else to stdout: use `log`, or stderr, which Helm saves in
 | `config/changed` | | `ConfigChanged {config, instances, env}` | the user changed settings |
 | `theme/changed` | | `ThemeInfo {dark, accent}` | |
 | `bars/changed` | | `[BarInfo]` | monitors or bar positions changed |
-| `schedule/changed` | | `Schedule` | working hours, clock in/out, visible groups |
+| `schedule/changed` | | `Schedule` | working hours, clock in/out (`clocked_out` also while away until a day), visible groups |
 | `popup/dismiss` | | | the user clicked outside: hide registered popups |
 | `event` | | `EventParams {topic, payload}` | a subscribed event |
 | `command/invoke` | request | `CommandInvoke {command, args}` → any | another plugin called one of this plugin's commands |

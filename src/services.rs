@@ -45,14 +45,14 @@ pub(crate) fn schedule() {
 // The schedule as plugins see it.
 pub(crate) fn schedule_info() -> hp::Schedule {
     let o = load_svc();
-    let (day_in, day_out) = clock_state();
+    let (day_in, day_out, away) = clock_state();
     hp::Schedule {
         group: o.sched_group.clone(),
         days: o.sched_days as u8,
         start: o.sched_start.min(24) as u8,
         end: o.sched_end.min(24) as u8,
         clocked_in: day_in != 0 && day_in == today(),
-        clocked_out: day_out != 0 && day_out == today(),
+        clocked_out: (day_out != 0 && day_out == today()) || today() < away,
         visible: GROUPS.iter().map(|(k, _)| (k.to_string(), group_visible(k))).collect(),
     }
 }
@@ -63,7 +63,7 @@ pub(crate) fn group_visible(key: &str) -> bool {
     if key != o.sched_group {
         return true;
     }
-    let (day_in, day_out) = clock_state();
+    let (day_in, day_out, away) = clock_state();
     if day_out == today() {
         return false;
     }
@@ -72,6 +72,9 @@ pub(crate) fn group_visible(key: &str) -> bool {
     }
     if CLOCK_OUT_TIMER.with(|t| t.running()) {
         return true;
+    }
+    if today() < away {
+        return false;
     }
     let t = unsafe { GetLocalTime() };
     let (from, to) = (o.sched_start, o.sched_end);
@@ -98,53 +101,59 @@ fn clock_file() -> Option<PathBuf> {
     config_dir().map(|d| d.join("clock.txt"))
 }
 
-// (day clocked in, day clocked out) as YYYYMMDD, 0 when never; kept across restarts.
-fn clock_state() -> (u32, u32) {
+// (day clocked in, day clocked out, first day back from being away) as YYYYMMDD, 0 when never; kept across restarts.
+fn clock_state() -> (u32, u32, u32) {
     CLOCK.with(|c| {
         if c.get().is_none() {
             let text = clock_file().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
             let mut it = text.split_whitespace().map(|s| s.parse().unwrap_or(0));
-            c.set(Some((it.next().unwrap_or(0), it.next().unwrap_or(0))));
+            c.set(Some((it.next().unwrap_or(0), it.next().unwrap_or(0), it.next().unwrap_or(0))));
         }
-        c.get().unwrap_or((0, 0))
+        c.get().unwrap_or((0, 0, 0))
     })
 }
 
-fn set_clock_state(s: (u32, u32)) {
+fn set_clock_state(s: (u32, u32, u32)) {
     CLOCK.with(|c| c.set(Some(s)));
     if let Some(p) = clock_file() {
-        let _ = std::fs::write(p, format!("{} {}", s.0, s.1));
+        let _ = std::fs::write(p, format!("{} {} {}", s.0, s.1, s.2));
     }
 }
 
 thread_local! {
-    static CLOCK: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
+    static CLOCK: Cell<Option<(u32, u32, u32)>> = const { Cell::new(None) };
     static CLOCK_OUT_TIMER: slint::Timer = slint::Timer::default();
     // The group was visible while a window was open.
     static HELD: Cell<bool> = const { Cell::new(false) };
 }
 
-// Clock in: the scheduled group shows for the rest of the day.
+// Clock in: the scheduled group shows for the rest of the day; ends being away.
 fn clock_in() {
     CLOCK_OUT_TIMER.with(|t| t.stop());
-    set_clock_state((today(), 0));
+    set_clock_state((today(), 0, 0));
     plugins::publish(hp::topics::CLOCK_IN, serde_json::Value::Null);
     schedule();
 }
 
 // Clock out: plugins get a few seconds to wind down (e.g. reset a chat status), then the group closes for the day.
 fn clock_out() {
-    set_clock_state((0, clock_state().1));
+    away_until(clock_state().2);
+}
+
+// Clock out and stay out (vacation, sick leave): the group stays closed until `day` (YYYYMMDD), whatever the hours.
+fn away_until(day: u32) {
+    set_clock_state((0, clock_state().1, day));
     plugins::publish(hp::topics::CLOCK_OUT, serde_json::Value::Null);
     CLOCK_OUT_TIMER.with(|t| {
         t.start(slint::TimerMode::SingleShot, Duration::from_secs(8), || {
-            set_clock_state((0, today()));
+            set_clock_state((0, today(), clock_state().2));
             schedule();
         });
     });
 }
 
-struct ClockProvider(usize);
+// The group's kind and the monitor its menu opened on.
+struct ClockProvider(usize, isize);
 
 impl MenuProvider for ClockProvider {
     fn applies_to(&self, _: &AppInfo) -> bool {
@@ -152,20 +161,30 @@ impl MenuProvider for ClockProvider {
     }
     fn items(&self, _: &AppInfo) -> Vec<MenuItem> {
         let item = |id, label: &str| MenuItem { id, label: label.into(), enabled: true };
-        let mut v = vec![item(1, "Clock in")];
+        let away = clock_state().2;
+        let mut v = if today() < away {
+            vec![item(1, &format!("Clock in (away until {})", crate::calendar::short_date(away)))]
+        } else {
+            vec![item(1, "Clock in")]
+        };
         if GROUPS.get(self.0).is_some_and(|g| g.0 == load_svc().sched_group) {
             v.push(item(2, "Clock out"));
+            v.push(item(3, "Away until\u{2026}"));
         }
         v
     }
     fn run(&self, id: usize, _: &AppInfo) {
-        if id == 1 { clock_in() } else { clock_out() }
+        match id {
+            1 => clock_in(),
+            3 => crate::popup::pick_date(self.1, "Away \u{2013} pick the day you're back", away_until),
+            _ => clock_out(),
+        }
     }
 }
 
-// Right click on a group button: clock in or out.
+// Right click on a group button: clock in or out, or go away until some day.
 pub(crate) fn group_right_clicked(monitor: isize, kind: usize) {
-    crate::popup::open_menu(monitor, vec![Box::new(ClockProvider(kind))], AppInfo::default());
+    crate::popup::open_menu(monitor, vec![Box::new(ClockProvider(kind, monitor))], AppInfo::default());
 }
 
 // Menu ids of plugin-provided entries start here.
